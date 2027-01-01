@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 224" role="img" aria-label="CrabPrint: a crab whose shell is a 3D printer">
+  <g fill="#e2562c">
+    <!-- Claws: discs with a slice taken out -->
+    <path d="M46 58 40 20A38 38 0 1 0 79 40Z"/>
+    <path d="M210 58 216 20A38 38 0 1 1 177 40Z"/>
+    <!-- Eyes -->
+    <circle cx="108" cy="82" r="10"/>
+    <circle cx="148" cy="82" r="10"/>
+    <!-- The shell: a printer, open in the middle -->
+    <path fill-rule="evenodd" d="M70 102H186A20 20 0 0 1 206 122V186A20 20 0 0 1 186 206H70A20 20 0 0 1 50 186V122A20 20 0 0 1 70 102ZM74 118A8 8 0 0 0 66 126V182A8 8 0 0 0 74 190H182A8 8 0 0 0 190 182V126A8 8 0 0 0 182 118Z"/>
+    <!-- Its nozzle, and the part so far -->
+    <path d="M112 116H144V130L134 142H122L112 130Z"/>
+    <rect x="102" y="150" width="52" height="12" rx="6"/>
+    <rect x="90" y="169" width="76" height="12" rx="6"/>
+  </g>
+  <!-- Arms -->
+  <path d="M42 90C42 112 46 124 58 132M214 90C214 112 210 124 198 132" fill="none" stroke="#e2562c" stroke-width="14" stroke-linecap="round"/>
+</svg>

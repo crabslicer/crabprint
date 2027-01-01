@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The crab of logo.svg, with less detail for small sizes -->
+  <g fill="none" stroke="#e2562c" stroke-width="5" stroke-linecap="round">
+    <path d="M14 37C8 34 7 28 9 22M50 37c6-3 7-9 5-15"/>
+    <path d="M14 48 5 53M50 48l9 5M20 55l-5 6M44 55l5 6" stroke="#b83c1a"/>
+    <path d="M26 30V20M38 30V20" stroke-width="4"/>
+  </g>
+  <g fill="#e2562c">
+    <path d="M10.5 16.5 9 7.4A9.2 9.2 0 1 0 18.4 12.2Z"/>
+    <path d="M53.5 16.5 55 7.4A9.2 9.2 0 1 1 45.6 12.2Z"/>
+    <rect x="11" y="27" width="42" height="32" rx="6"/>
+  </g>
+  <rect x="16" y="32" width="32" height="22" rx="2.5" fill="#2a1712"/>
+  <path d="M27 32H37V37L34 41H30L27 37Z" fill="#ffc08f"/>
+  <rect x="22" y="45" width="20" height="6" rx="3" fill="#ff9a5c"/>
+  <g fill="#fff" stroke="#e2562c" stroke-width="2">
+    <circle cx="26" cy="17" r="4.8"/>
+    <circle cx="38" cy="17" r="4.8"/>
+  </g>
+  <g fill="#2a1712">
+    <circle cx="27" cy="17.5" r="2.5"/>
+    <circle cx="37" cy="17.5" r="2.5"/>
+  </g>
+</svg>

@@ -1,0 +1,60 @@
+use std::time::Duration;
+
+/// What a printer is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum State {
+    Idle,
+    /// Its software is starting.
+    Starting,
+    Printing,
+    Paused,
+    /// The last print is done, and may still be on the bed.
+    Finished,
+    Canceled,
+    /// The last print stopped with an error.
+    Failed,
+    /// It can't print until somebody looks at it.
+    NeedsAttention,
+    /// A state that CrabPrint does not know.
+    Unknown,
+}
+
+impl State {
+    /// Whether a print is under way, also when it is paused.
+    pub fn is_busy(self) -> bool {
+        matches!(self, Self::Printing | Self::Paused)
+    }
+}
+
+/// In degrees Celsius.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Temperature {
+    pub now: f64,
+    /// 0 when the heater is off.
+    pub target: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Status {
+    pub state: State,
+    /// The file that is printing, or was printed last.
+    pub file: Option<String>,
+    /// How much is done, from 0 to 1.
+    pub progress: Option<f64>,
+    /// How long it has printed.
+    pub printed: Option<Duration>,
+    /// A guess at what is left, from the time so far. Early in a print there is none.
+    pub remaining: Option<Duration>,
+    pub nozzle: Option<Temperature>,
+    pub bed: Option<Temperature>,
+    /// The printer's own words, mostly about what is wrong.
+    pub message: Option<String>,
+}
+
+impl Status {
+    pub(crate) fn only(state: State, message: Option<String>) -> Self {
+        Self { state, file: None, progress: None, printed: None, remaining: None, nozzle: None, bed: None, message }
+    }
+}
