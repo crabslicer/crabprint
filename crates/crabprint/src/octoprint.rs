@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use reqwest::multipart::Form;
-use reqwest::{RequestBuilder, StatusCode};
+use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
 use crate::http::{self, Answer, Http, json_body, text};
@@ -87,7 +87,7 @@ impl OctoPrint {
         self.status().await?.check_can_start()?;
 
         let folders = ["api", "files", "local"].into_iter().chain(file.path.split('/'));
-        let request = self.http.post_to(folders).timeout(self.http.patience_to_act());
+        let request = self.http.request(Method::POST, self.http.url_to(folders)).timeout(self.http.patience_to_act());
 
         match ask(json_body(request, &json!({ "command": "select", "print": true }))).await {
             Err(Error::Refused { status: 404, .. }) => Err(Error::Missing),

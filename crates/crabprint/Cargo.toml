@@ -7,15 +7,16 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["moonraker", "octoprint"]
+default = ["moonraker", "octoprint", "prusalink"]
 moonraker = []
 octoprint = []
+prusalink = ["dep:digest_auth"]
 # The same calls without async, in crabprint::blocking.
 blocking = ["tokio/rt"]
 
 [[example]]
 name = "printer"
-required-features = ["blocking", "moonraker", "octoprint"]
+required-features = ["blocking", "moonraker", "octoprint", "prusalink"]
 
 [[test]]
 name = "moonraker"
@@ -26,11 +27,16 @@ name = "octoprint"
 required-features = ["octoprint"]
 
 [[test]]
+name = "prusalink"
+required-features = ["prusalink"]
+
+[[test]]
 name = "virtual_octoprint"
 required-features = ["octoprint"]
 
 [dependencies]
 bytes = "1.12.2"
+digest_auth = { version = "0.4.0", optional = true }
 futures-util = "0.3.34"
 reqwest = { version = "0.13.6", default-features = false, features = ["rustls", "multipart", "stream"] }
 serde_json = "1.0.158"
@@ -38,5 +44,6 @@ tokio = { version = "1.55.1", features = ["fs", "io-util", "time", "macros"] }
 
 [dev-dependencies]
 axum = { version = "0.8.9", features = ["multipart"] }
+md-5 = "0.11"
 tempfile = "3.27.0"
 tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros", "net"] }

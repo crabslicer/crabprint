@@ -14,7 +14,7 @@ pub enum Error {
     /// The connection was lost or the answer took too long. What was asked for may still have happened.
     NoAnswer(String),
 
-    /// The printer wants an API key, or another one: also when the key may not do this.
+    /// The printer wants a key or a password, or another one: also when it may not do this.
     Key,
 
     /// The printer is already printing, or is printing the file that would be replaced.
@@ -42,7 +42,7 @@ impl fmt::Display for Error {
             Self::Setup(why) => f.write_str(why),
             Self::Unreachable(why) => write!(f, "the printer can't be reached: {why}"),
             Self::NoAnswer(why) => write!(f, "the printer did not answer, and may have done it anyway: {why}"),
-            Self::Key => f.write_str("the printer wants an API key, or another one"),
+            Self::Key => f.write_str("the printer wants a key or a password, or another one"),
             Self::Busy => f.write_str("the printer is already printing"),
             Self::Missing => f.write_str("the file is not on the printer"),
             Self::NotReady(why) => write!(f, "the printer is not ready: {why}"),

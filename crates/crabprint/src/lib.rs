@@ -19,8 +19,8 @@
 //! Each printer's software has a feature of its own, and all of them are on by default. The feature `blocking` adds the
 //! same calls without async.
 
-#[cfg(not(any(feature = "moonraker", feature = "octoprint")))]
-compile_error!("crabprint needs the feature of at least one printer's software: moonraker or octoprint");
+#[cfg(not(any(feature = "moonraker", feature = "octoprint", feature = "prusalink")))]
+compile_error!("crabprint needs the feature of at least one printer's software: moonraker, octoprint or prusalink");
 
 mod error;
 mod http;
@@ -28,6 +28,8 @@ mod http;
 mod moonraker;
 #[cfg(feature = "octoprint")]
 mod octoprint;
+#[cfg(feature = "prusalink")]
+mod prusalink;
 mod status;
 mod upload;
 mod watch;
@@ -50,8 +52,13 @@ pub enum Kind {
     /// Moonraker, in front of Klipper.
     #[cfg(feature = "moonraker")]
     Moonraker,
+
     #[cfg(feature = "octoprint")]
     OctoPrint,
+
+    /// PrusaLink, in Prusa's printers.
+    #[cfg(feature = "prusalink")]
+    PrusaLink,
 }
 
 /// Where a printer is, and how to get in.
@@ -61,6 +68,26 @@ pub struct Connection {
     address: String,
     key: Option<String>,
     patience: Duration,
+
+    #[cfg(feature = "prusalink")]
+    login: Option<Login>,
+
+    #[cfg(feature = "prusalink")]
+    storage: Option<String>,
+}
+
+#[cfg(feature = "prusalink")]
+#[derive(Clone)]
+struct Login {
+    user: String,
+    password: String,
+}
+
+#[cfg(feature = "prusalink")]
+impl fmt::Debug for Login {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("(hidden)")
+    }
 }
 
 impl Connection {
@@ -78,8 +105,41 @@ impl Connection {
         Self::to(Kind::OctoPrint, address.into())
     }
 
+    /// A Prusa printer on the local network, with PrusaLink switched on in its settings. It wants a
+    /// [`login`](Connection::login) or a [`key`](Connection::key), which are in the same place. The address is as for
+    /// [`Connection::moonraker`].
+    #[cfg(feature = "prusalink")]
+    pub fn prusalink(address: impl Into<String>) -> Self {
+        Self::to(Kind::PrusaLink, address.into())
+    }
+
     fn to(kind: Kind, address: String) -> Self {
-        Self { kind, address, key: None, patience: Duration::from_secs(10) }
+        Self {
+            kind,
+            address,
+            key: None,
+            patience: Duration::from_secs(10),
+            #[cfg(feature = "prusalink")]
+            login: None,
+            #[cfg(feature = "prusalink")]
+            storage: None,
+        }
+    }
+
+    /// The user name and the password, for PrusaLink. The password itself is never sent, also not over `http://`.
+    #[cfg(feature = "prusalink")]
+    pub fn login(mut self, user: impl Into<String>, password: impl Into<String>) -> Self {
+        self.login = Some(Login { user: user.into(), password: password.into() });
+
+        self
+    }
+
+    /// Where PrusaLink puts files, such as `usb`. If not set, it is the first storage that takes them.
+    #[cfg(feature = "prusalink")]
+    pub fn storage(mut self, storage: impl Into<String>) -> Self {
+        self.storage = Some(storage.into());
+
+        self
     }
 
     /// The API key, if the printer asks for one.
@@ -105,7 +165,7 @@ impl fmt::Debug for Connection {
             .field("address", &self.address)
             .field("key", &self.key.as_ref().map(|_| "(hidden)"))
             .field("patience", &self.patience)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -149,6 +209,22 @@ enum System {
     Moonraker(moonraker::Moonraker),
     #[cfg(feature = "octoprint")]
     OctoPrint(octoprint::OctoPrint),
+    #[cfg(feature = "prusalink")]
+    PrusaLink(prusalink::PrusaLink),
+}
+
+/// Asks the system that the printer has. All of them have the same calls.
+macro_rules! ask {
+    ($printer:expr, $system:ident => $call:expr) => {
+        match &$printer.system {
+            #[cfg(feature = "moonraker")]
+            System::Moonraker($system) => $call.await,
+            #[cfg(feature = "octoprint")]
+            System::OctoPrint($system) => $call.await,
+            #[cfg(feature = "prusalink")]
+            System::PrusaLink($system) => $call.await,
+        }
+    };
 }
 
 impl Printer {
@@ -156,11 +232,18 @@ impl Printer {
     pub fn new(connection: Connection) -> Result<Self> {
         let kind = connection.kind;
 
+        #[cfg(feature = "prusalink")]
+        if kind != Kind::PrusaLink && (connection.login.is_some() || connection.storage.is_some()) {
+            return Err(Error::Setup("a login and a storage are only for PrusaLink".into()));
+        }
+
         let system = match kind {
             #[cfg(feature = "moonraker")]
             Kind::Moonraker => System::Moonraker(moonraker::Moonraker::new(connection)?),
             #[cfg(feature = "octoprint")]
             Kind::OctoPrint => System::OctoPrint(octoprint::OctoPrint::new(connection)?),
+            #[cfg(feature = "prusalink")]
+            Kind::PrusaLink => System::PrusaLink(prusalink::PrusaLink::new(connection)?),
         };
 
         Ok(Self { kind, system })
@@ -171,41 +254,22 @@ impl Printer {
     }
 
     pub fn abilities(&self) -> Abilities {
-        match self.kind {
-            #[cfg(feature = "moonraker")]
-            Kind::Moonraker => Abilities { upload: true, start: true, pause: true, resume: true, cancel: true },
-            #[cfg(feature = "octoprint")]
-            Kind::OctoPrint => Abilities { upload: true, start: true, pause: true, resume: true, cancel: true },
-        }
+        // So far, all systems can do all of it.
+        Abilities { upload: true, start: true, pause: true, resume: true, cancel: true }
     }
 
     /// Asks the printer who it is, which also tests the address and the key.
     pub async fn info(&self) -> Result<Info> {
-        match &self.system {
-            #[cfg(feature = "moonraker")]
-            System::Moonraker(printer) => printer.info().await,
-            #[cfg(feature = "octoprint")]
-            System::OctoPrint(printer) => printer.info().await,
-        }
+        ask!(self, printer => printer.info())
     }
 
     pub async fn status(&self) -> Result<Status> {
-        match &self.system {
-            #[cfg(feature = "moonraker")]
-            System::Moonraker(printer) => printer.status().await,
-            #[cfg(feature = "octoprint")]
-            System::OctoPrint(printer) => printer.status().await,
-        }
+        ask!(self, printer => printer.status())
     }
 
     /// Sends a file to the printer, and does not start it. A file there with the same name is replaced.
     pub async fn upload(&self, upload: Upload) -> Result<Uploaded> {
-        match &self.system {
-            #[cfg(feature = "moonraker")]
-            System::Moonraker(printer) => printer.upload(upload).await,
-            #[cfg(feature = "octoprint")]
-            System::OctoPrint(printer) => printer.upload(upload).await,
-        }
+        ask!(self, printer => printer.upload(upload))
     }
 
     /// Starts a file that is on the printer, unless it is busy.
@@ -213,41 +277,21 @@ impl Printer {
     /// This is never tried twice. After [`Error::NoAnswer`] the print may have started: look at [`Printer::status`]
     /// before you start it again.
     pub async fn start(&self, file: &Uploaded) -> Result<()> {
-        match &self.system {
-            #[cfg(feature = "moonraker")]
-            System::Moonraker(printer) => printer.start(file).await,
-            #[cfg(feature = "octoprint")]
-            System::OctoPrint(printer) => printer.start(file).await,
-        }
+        ask!(self, printer => printer.start(file))
     }
 
     pub async fn pause(&self) -> Result<()> {
-        match &self.system {
-            #[cfg(feature = "moonraker")]
-            System::Moonraker(printer) => printer.pause().await,
-            #[cfg(feature = "octoprint")]
-            System::OctoPrint(printer) => printer.pause().await,
-        }
+        ask!(self, printer => printer.pause())
     }
 
     /// Goes on after a pause. Right after [`Printer::pause`] the printer may still be on its way there, which can give
     /// [`Error::NotReady`]: wait until the status is [`State::Paused`].
     pub async fn resume(&self) -> Result<()> {
-        match &self.system {
-            #[cfg(feature = "moonraker")]
-            System::Moonraker(printer) => printer.resume().await,
-            #[cfg(feature = "octoprint")]
-            System::OctoPrint(printer) => printer.resume().await,
-        }
+        ask!(self, printer => printer.resume())
     }
 
     pub async fn cancel(&self) -> Result<()> {
-        match &self.system {
-            #[cfg(feature = "moonraker")]
-            System::Moonraker(printer) => printer.cancel().await,
-            #[cfg(feature = "octoprint")]
-            System::OctoPrint(printer) => printer.cancel().await,
-        }
+        ask!(self, printer => printer.cancel())
     }
 
     /// Follows the printer, looking this often.

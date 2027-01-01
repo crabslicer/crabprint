@@ -10,8 +10,8 @@ CrabPrint is a library for apps and servers that use 3D printers on their own ne
 it takes a finished file, gives it to the printer, and tells how the print is going.
 
 > [!IMPORTANT]
-> CrabPrint is new. It is tested with OctoPrint 2.0.3 and its virtual printer, and against a stand-in for Moonraker,
-> but not yet with a real printer. Nothing is published to crates.io yet.
+> CrabPrint is new. It is tested with OctoPrint 2.0.3 and its virtual printer, and against stand-ins for Moonraker
+> and PrusaLink, but not yet with a real printer. Nothing is published to crates.io yet.
 
 ## Use it
 
@@ -34,7 +34,15 @@ loop {
 }
 ```
 
-A printer with OctoPrint differs only in `Connection::octoprint`, and always wants a key.
+Other printers differ only in the connection:
+
+```rust
+Connection::octoprint("192.168.1.50").key("the API key")
+Connection::prusalink("192.168.1.50").login("maker", "the password")
+```
+
+PrusaLink's user name and password are in the printer's network settings. Files go to the first storage that takes them,
+or to the one in `.storage("usb")`.
 
 It is async, on Tokio. With the feature `blocking`, `crabprint::blocking` has the same calls for programs without async.
 
@@ -44,8 +52,9 @@ To try it on a printer:
 cargo run --features blocking --example printer -- moonraker 192.168.1.50 info
 ```
 
-It takes `octoprint` too, and also does `status`, `watch`, `upload FILE`, `print FILE`, `pause`, `resume` and `cancel`. An API key goes in the
-environment variable `CRABPRINT_KEY`.
+It takes `octoprint` and `prusalink` too, and also does `status`, `watch`, `upload FILE`, `print FILE`, `pause`, `resume`
+and `cancel`. An API key goes in the environment variable `CRABPRINT_KEY`, and a login in `CRABPRINT_USER` and
+`CRABPRINT_PASSWORD`.
 
 ## What to expect
 
@@ -64,12 +73,12 @@ The printer has to be within reach: a server in the cloud needs a VPN, or a prog
 
 - [x] Klipper, through [Moonraker](https://moonraker.readthedocs.io)
 - [x] [OctoPrint](https://octoprint.org)
-- [ ] PrusaLink ([#3](https://github.com/crabslicer/crabprint/issues/3))
+- [x] Prusa, through [PrusaLink](https://github.com/prusa3d/Prusa-Link-Web/tree/master/spec) on the local network
 - [ ] Bambu Lab, on the local network ([#4](https://github.com/crabslicer/crabprint/issues/4))
 
 What else is left is in the [issues](https://github.com/crabslicer/crabprint/issues). Have a printer? [Trying it out](https://github.com/crabslicer/crabprint/issues/1) helps the most.
 
-Each has a Cargo feature, `moonraker` and `octoprint`, and both are on by default. Turn the default off to take only
+Each has a Cargo feature, `moonraker`, `octoprint` and `prusalink`, and all are on by default. Turn the default off to take only
 what you need.
 
 Each is written from public documentation of how the printer is spoken to. Please don't bring in code from OrcaSlicer or

@@ -1,4 +1,5 @@
-//! Tries CrabPrint on a printer. An API key goes in CRABPRINT_KEY.
+//! Tries CrabPrint on a printer. An API key goes in CRABPRINT_KEY, and a login for PrusaLink in
+//! CRABPRINT_USER and CRABPRINT_PASSWORD.
 //!
 //!     cargo run --features blocking --example printer -- moonraker 192.168.1.50 info
 //!     cargo run --features blocking --example printer -- moonraker 192.168.1.50 upload part.gcode
@@ -12,8 +13,7 @@ use std::time::Duration;
 use crabprint::blocking::Printer;
 use crabprint::{Connection, Upload};
 
-const USAGE: &str =
-    "printer moonraker|octoprint ADDRESS info | status | watch | upload FILE | print FILE | pause | resume | cancel";
+const USAGE: &str = "printer moonraker|octoprint|prusalink ADDRESS info | status | watch | upload FILE | print FILE | pause | resume | cancel";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -23,11 +23,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut connection = match *system {
         "moonraker" => Connection::moonraker(*address),
         "octoprint" => Connection::octoprint(*address),
+        "prusalink" => Connection::prusalink(*address),
         _ => return Err(USAGE.into()),
     };
 
     if let Ok(key) = std::env::var("CRABPRINT_KEY") {
         connection = connection.key(key);
+    }
+
+    if let (Ok(user), Ok(password)) = (std::env::var("CRABPRINT_USER"), std::env::var("CRABPRINT_PASSWORD")) {
+        connection = connection.login(user, password);
     }
 
     let printer = Printer::new(connection)?;

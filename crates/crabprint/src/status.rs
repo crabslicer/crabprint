@@ -10,6 +10,7 @@ pub enum State {
 
     /// Its software is starting.
     Starting,
+
     /// Also while it is on its way to a pause or to the end.
     Printing,
 
@@ -21,6 +22,9 @@ pub enum State {
 
     /// The last print stopped with an error.
     Failed,
+
+    /// At something else than a print, such as loading filament.
+    Occupied,
 
     /// It can't print until somebody looks at it.
     NeedsAttention,
@@ -73,11 +77,13 @@ impl Status {
         match self.state {
             state if state.is_busy() => Err(Error::Busy),
             State::Starting => Err(Error::NotReady("it is starting".into())),
+            State::Occupied => Err(Error::NotReady("it is at something else".into())),
             State::NeedsAttention => Err(Error::NotReady(self.message.unwrap_or_else(|| "it needs attention".into()))),
             _ => Ok(()),
         }
     }
 
+    #[cfg(any(feature = "moonraker", feature = "octoprint"))]
     pub(crate) fn only(state: State, message: Option<String>) -> Self {
         Self { state, file: None, progress: None, printed: None, remaining: None, nozzle: None, bed: None, message }
     }

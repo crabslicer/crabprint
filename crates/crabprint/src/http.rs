@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::{StreamExt, stream};
+#[cfg(feature = "prusalink")]
+use reqwest::header::CONTENT_LENGTH;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+#[cfg(any(feature = "moonraker", feature = "octoprint"))]
 use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Client, RequestBuilder, StatusCode, Url, redirect};
 use serde_json::Value;
@@ -33,6 +36,9 @@ pub struct Http {
 pub struct Answer {
     pub status: StatusCode,
     pub body: Bytes,
+
+    #[cfg(feature = "prusalink")]
+    pub headers: HeaderMap,
 }
 
 impl Http {
@@ -64,24 +70,31 @@ impl Http {
         Ok(Self { client, base: base(address)?, patience })
     }
 
+    #[cfg(any(feature = "moonraker", feature = "octoprint"))]
     pub fn get(&self, path: &str) -> RequestBuilder {
         self.client.get(self.url(path)).timeout(self.patience)
     }
 
+    #[cfg(any(feature = "moonraker", feature = "octoprint"))]
     pub fn post(&self, path: &str) -> RequestBuilder {
         self.client.post(self.url(path))
     }
 
-    /// The path in its parts, which may hold any character.
-    #[cfg(feature = "octoprint")]
-    pub fn post_to<'a>(&self, parts: impl Iterator<Item = &'a str>) -> RequestBuilder {
+    /// An address from the path's parts, which may hold any character.
+    #[cfg(any(feature = "octoprint", feature = "prusalink"))]
+    pub fn url_to<'a>(&self, parts: impl Iterator<Item = &'a str>) -> Url {
         let mut url = self.base.clone();
         url.path_segments_mut().expect("an http address has a path").pop_if_empty().extend(parts);
 
-        self.client.post(url)
+        url
     }
 
-    #[cfg(feature = "moonraker")]
+    #[cfg(any(feature = "octoprint", feature = "prusalink"))]
+    pub fn request(&self, method: reqwest::Method, url: Url) -> RequestBuilder {
+        self.client.request(method, url)
+    }
+
+    #[cfg(any(feature = "moonraker", feature = "prusalink"))]
     pub fn patience(&self) -> Duration {
         self.patience
     }
@@ -91,6 +104,7 @@ impl Http {
         self.patience.max(Duration::from_secs(60))
     }
 
+    #[cfg(any(feature = "moonraker", feature = "octoprint"))]
     fn url(&self, path: &str) -> Url {
         self.base.join(path).expect("the paths here are fixed")
     }
@@ -99,8 +113,13 @@ impl Http {
 impl Answer {
     /// What was asked for, or why not.
     pub fn json(self) -> Result<Value> {
-        let body = serde_json::from_slice::<Value>(&self.body);
+        let answer = self.check()?;
 
+        serde_json::from_slice(&answer.body).map_err(|_| Error::Unexpected("the answer is not JSON".into()))
+    }
+
+    /// Whether the printer said yes.
+    pub fn check(self) -> Result<Self> {
         if self.status == StatusCode::UNAUTHORIZED {
             return Err(Error::Key);
         }
@@ -110,21 +129,31 @@ impl Answer {
         }
 
         if !self.status.is_success() {
-            let message = body.ok().and_then(|body| {
-                let error = &body["error"];
-
-                text(&error["message"]).or_else(|| text(error)).or_else(|| text(&body["message"]))
-            });
-
-            let message = message.unwrap_or_else(|| self.status.canonical_reason().unwrap_or("no reason given").into());
+            let message =
+                self.reason().unwrap_or_else(|| self.status.canonical_reason().unwrap_or("no reason given").into());
 
             return Err(Error::Refused { status: self.status.as_u16(), message });
         }
 
-        body.map_err(|_| Error::Unexpected("the answer is not JSON".into()))
+        Ok(self)
+    }
+
+    /// The printer's own words for why not. Each system has them in another place.
+    fn reason(&self) -> Option<String> {
+        let Ok(body) = serde_json::from_slice::<Value>(&self.body) else {
+            let plain = std::str::from_utf8(&self.body).ok()?.trim();
+
+            // A whole page is no reason.
+            return (!plain.is_empty() && plain.len() < 300 && !plain.starts_with('<')).then(|| plain.to_owned());
+        };
+
+        let places = [&body["error"]["message"], &body["error"], &body["message"], &body["text"], &body["title"]];
+
+        places.into_iter().find_map(text)
     }
 }
 
+#[cfg(any(feature = "moonraker", feature = "octoprint"))]
 pub fn json_body(request: RequestBuilder, body: &Value) -> RequestBuilder {
     request.header("content-type", "application/json").body(body.to_string())
 }
@@ -136,6 +165,10 @@ pub fn text(value: &Value) -> Option<String> {
 pub async fn send(request: RequestBuilder) -> Result<Answer> {
     let response = request.send().await.map_err(lost)?;
     let status = response.status();
+
+    #[cfg(feature = "prusalink")]
+    let headers = response.headers().clone();
+
     let mut body = Vec::new();
     let mut pieces = response.bytes_stream();
 
@@ -149,13 +182,38 @@ pub async fn send(request: RequestBuilder) -> Result<Answer> {
         body.extend_from_slice(&piece);
     }
 
-    Ok(Answer { status, body: body.into() })
+    Ok(Answer {
+        status,
+        body: body.into(),
+        #[cfg(feature = "prusalink")]
+        headers,
+    })
 }
 
 /// Sends a form with the file in it, for as long as it moves forward.
+#[cfg(any(feature = "moonraker", feature = "octoprint"))]
 pub async fn send_file(request: RequestBuilder, form: Form, field: &'static str, upload: Upload) -> Result<Answer> {
+    let name = upload.name.clone();
+    let (body, size, sent) = open(upload).await?;
+
+    let part = Part::stream_with_length(body, size).file_name(name);
+    let part = part.mime_str("application/octet-stream").expect("a fixed type");
+
+    while_it_moves(request.multipart(form.part(field, part)), sent).await
+}
+
+/// Sends the file and nothing around it, for as long as it moves forward.
+#[cfg(feature = "prusalink")]
+pub async fn send_plain_file(request: RequestBuilder, upload: Upload) -> Result<Answer> {
+    let (body, size, sent) = open(upload).await?;
+
+    while_it_moves(request.header(CONTENT_LENGTH, size).body(body), sent).await
+}
+
+/// The content, its size, and a count of what is on its way.
+async fn open(upload: Upload) -> Result<(Body, u64, Arc<AtomicU64>)> {
     let sent = Arc::new(AtomicU64::new(0));
-    let Upload { name, content, progress } = upload;
+    let Upload { content, progress, .. } = upload;
 
     let (body, size) = match content {
         Content::Bytes(bytes) => {
@@ -189,9 +247,11 @@ pub async fn send_file(request: RequestBuilder, form: Form, field: &'static str,
         }
     };
 
-    let part = Part::stream_with_length(body, size).file_name(name);
-    let part = part.mime_str("application/octet-stream").expect("a fixed type");
-    let sending = send(request.multipart(form.part(field, part)));
+    Ok((body, size, sent))
+}
+
+async fn while_it_moves(request: RequestBuilder, sent: Arc<AtomicU64>) -> Result<Answer> {
+    let sending = send(request);
     tokio::pin!(sending);
 
     let mut before = 0;
