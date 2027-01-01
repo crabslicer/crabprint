@@ -64,8 +64,10 @@ The printer has to be within reach: a server in the cloud needs a VPN, or a prog
 
 - [x] Klipper, through [Moonraker](https://moonraker.readthedocs.io)
 - [x] [OctoPrint](https://octoprint.org)
-- [ ] PrusaLink
-- [ ] Bambu Lab, on the local network
+- [ ] PrusaLink ([#3](https://github.com/crabslicer/crabprint/issues/3))
+- [ ] Bambu Lab, on the local network ([#4](https://github.com/crabslicer/crabprint/issues/4))
+
+What else is left is in the [issues](https://github.com/crabslicer/crabprint/issues). Have a printer? [Trying it out](https://github.com/crabslicer/crabprint/issues/1) helps the most.
 
 Each has a Cargo feature, `moonraker` and `octoprint`, and both are on by default. Turn the default off to take only
 what you need.
