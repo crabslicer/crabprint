@@ -24,6 +24,7 @@ compile_error!("crabprint needs the feature of at least one kind of printer: moo
 
 #[cfg(feature = "bambu")]
 mod bambu;
+mod driver;
 mod error;
 #[cfg(any(feature = "moonraker", feature = "octoprint", feature = "prusalink"))]
 mod http;
@@ -41,17 +42,22 @@ mod watch;
 pub mod blocking;
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use driver::Checked;
 
+/// For [`Driver`], which has to be implemented with it.
+pub use async_trait::async_trait;
+pub use driver::Driver;
 pub use error::{Error, Result};
 pub use status::{State, Status, Temperature};
-pub use upload::{Upload, Uploaded};
+pub use upload::{Pieces, Upload, Uploaded};
 pub use watch::Watch;
 
 /// The software that answers for a printer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Kind {
     /// Moonraker, in front of Klipper.
@@ -68,6 +74,9 @@ pub enum Kind {
     /// Bambu Lab's printers, on the local network.
     #[cfg(feature = "bambu")]
     Bambu,
+
+    /// One that CrabPrint does not know, by the name that its [`Driver`] gives it.
+    Other(String),
 }
 
 /// Where a printer is, and how to get in.
@@ -237,6 +246,17 @@ pub struct Abilities {
     pub cancel: bool,
 }
 
+/// For a [`Driver`], which then changes what is different.
+impl Abilities {
+    pub fn all() -> Self {
+        Self { upload: true, download: true, start: true, pause: true, resume: true, cancel: true }
+    }
+
+    pub fn none() -> Self {
+        Self { upload: false, download: false, start: false, pause: false, resume: false, cancel: false }
+    }
+}
+
 /// What a printer says about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -253,15 +273,22 @@ pub struct Info {
     pub ready: bool,
 }
 
+impl Info {
+    /// For a [`Driver`], which then sets what it knows. It starts as not ready, and without a name or a version.
+    pub fn new(kind: Kind) -> Self {
+        Self { kind, name: None, version: None, ready: false }
+    }
+}
+
 /// One printer. Cloning it is cheap, and the clones share their connections.
 #[derive(Debug, Clone)]
 pub struct Printer {
     kind: Kind,
-    system: System,
+    software: Software,
 }
 
 #[derive(Debug, Clone)]
-enum System {
+enum Software {
     #[cfg(feature = "moonraker")]
     Moonraker(moonraker::Moonraker),
     #[cfg(feature = "octoprint")]
@@ -270,20 +297,26 @@ enum System {
     PrusaLink(prusalink::PrusaLink),
     #[cfg(feature = "bambu")]
     Bambu(bambu::Bambu),
+    Other(Arc<dyn Driver>),
 }
 
-/// Asks the system that the printer has. All of them have the same calls.
+/// Asks the software that the printer has. All of them have the same calls.
 macro_rules! ask {
-    ($printer:expr, $system:ident => $call:expr) => {
-        match &$printer.system {
+    ($printer:expr, $software:ident => $call:expr) => {
+        match &$printer.software {
             #[cfg(feature = "moonraker")]
-            System::Moonraker($system) => $call.await,
+            Software::Moonraker($software) => $call.await,
             #[cfg(feature = "octoprint")]
-            System::OctoPrint($system) => $call.await,
+            Software::OctoPrint($software) => $call.await,
             #[cfg(feature = "prusalink")]
-            System::PrusaLink($system) => $call.await,
+            Software::PrusaLink($software) => $call.await,
             #[cfg(feature = "bambu")]
-            System::Bambu($system) => $call.await,
+            Software::Bambu($software) => $call.await,
+            Software::Other(driver) => {
+                let $software = Checked(&**driver);
+
+                $call.await
+            }
         }
     };
 }
@@ -291,7 +324,7 @@ macro_rules! ask {
 impl Printer {
     /// Checks the connection's settings, but does not contact the printer: see [`Printer::info`].
     pub fn new(connection: Connection) -> Result<Self> {
-        let kind = connection.kind;
+        let kind = connection.kind.clone();
 
         #[cfg(feature = "prusalink")]
         if kind != Kind::PrusaLink && (connection.login.is_some() || connection.storage.is_some()) {
@@ -303,25 +336,36 @@ impl Printer {
             return Err(Error::Setup("ports and trusted certificates are only for Bambu Lab".into()));
         }
 
-        let system = match kind {
+        let software = match kind {
             #[cfg(feature = "moonraker")]
-            Kind::Moonraker => System::Moonraker(moonraker::Moonraker::new(connection)?),
+            Kind::Moonraker => Software::Moonraker(moonraker::Moonraker::new(connection)?),
             #[cfg(feature = "octoprint")]
-            Kind::OctoPrint => System::OctoPrint(octoprint::OctoPrint::new(connection)?),
+            Kind::OctoPrint => Software::OctoPrint(octoprint::OctoPrint::new(connection)?),
             #[cfg(feature = "prusalink")]
-            Kind::PrusaLink => System::PrusaLink(prusalink::PrusaLink::new(connection)?),
+            Kind::PrusaLink => Software::PrusaLink(prusalink::PrusaLink::new(connection)?),
             #[cfg(feature = "bambu")]
-            Kind::Bambu => System::Bambu(bambu::Bambu::new(connection)?),
+            Kind::Bambu => Software::Bambu(bambu::Bambu::new(connection)?),
+            Kind::Other(_) => return Err(Error::Setup("a printer of another kind needs its driver".into())),
         };
 
-        Ok(Self { kind, system })
+        Ok(Self { kind, software })
+    }
+
+    /// A printer that CrabPrint does not know, with a [`Driver`] for it. It gets the same calls as all others, and the
+    /// same checks: a file's name is one, and a print is only started while the printer is free.
+    pub fn custom(driver: impl Driver + 'static) -> Self {
+        Self { kind: driver.kind(), software: Software::Other(Arc::new(driver)) }
     }
 
     pub fn kind(&self) -> Kind {
-        self.kind
+        self.kind.clone()
     }
 
     pub fn abilities(&self) -> Abilities {
+        if let Software::Other(driver) = &self.software {
+            return driver.abilities();
+        }
+
         let download = match self.kind {
             #[cfg(feature = "moonraker")]
             Kind::Moonraker => true,
@@ -331,8 +375,8 @@ impl Printer {
             _ => false,
         };
 
-        // So far, all systems can do all of the rest.
-        Abilities { upload: true, download, start: true, pause: true, resume: true, cancel: true }
+        // So far, the software of all others can do all of the rest.
+        Abilities { download, ..Abilities::all() }
     }
 
     /// Asks the printer who it is, which also tests the address and the key.
@@ -350,13 +394,14 @@ impl Printer {
     }
 
     /// Gets a file that is on the printer, such as the one in [`Status::file`]. One with more bytes than `largest` gives
-    /// [`Error::TooLarge`]. So far this is only for Moonraker and OctoPrint: see [`Printer::abilities`].
+    /// [`Error::TooLarge`]. Of those that CrabPrint knows, only Moonraker and OctoPrint can do this so far: see [`Printer::abilities`].
     pub async fn download(&self, file: &Uploaded, largest: usize) -> Result<Bytes> {
-        match &self.system {
+        match &self.software {
             #[cfg(feature = "moonraker")]
-            System::Moonraker(printer) => printer.download(file, largest).await,
+            Software::Moonraker(printer) => printer.download(file, largest).await,
             #[cfg(feature = "octoprint")]
-            System::OctoPrint(printer) => printer.download(file, largest).await,
+            Software::OctoPrint(printer) => printer.download(file, largest).await,
+            Software::Other(driver) => Checked(&**driver).download(file, largest).await,
             #[allow(unreachable_patterns)]
             _ => {
                 let _ = (file, largest);

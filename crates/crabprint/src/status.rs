@@ -76,6 +76,21 @@ pub struct Status {
 }
 
 impl Status {
+    /// For a [`Driver`](crate::Driver), which then sets what it knows of the rest.
+    pub fn new(state: State) -> Self {
+        Self {
+            state,
+            file: None,
+            progress: None,
+            position: None,
+            printed: None,
+            remaining: None,
+            nozzle: None,
+            bed: None,
+            message: None,
+        }
+    }
+
     pub(crate) fn check_can_start(self) -> Result<()> {
         match self.state {
             state if state.is_busy() => Err(Error::Busy),
@@ -88,16 +103,6 @@ impl Status {
 
     #[cfg(any(feature = "moonraker", feature = "octoprint"))]
     pub(crate) fn only(state: State, message: Option<String>) -> Self {
-        Self {
-            state,
-            file: None,
-            progress: None,
-            position: None,
-            printed: None,
-            remaining: None,
-            nozzle: None,
-            bed: None,
-            message,
-        }
+        Self { message, ..Self::new(state) }
     }
 }

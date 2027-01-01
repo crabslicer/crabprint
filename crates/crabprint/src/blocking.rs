@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::runtime::{Builder, Runtime};
 
-use crate::{Abilities, Connection, Error, Info, Kind, Result, Status, Upload, Uploaded};
+use crate::{Abilities, Connection, Driver, Error, Info, Kind, Result, Status, Upload, Uploaded};
 
 /// See [`crate::Printer`].
 #[derive(Debug, Clone)]
@@ -20,10 +20,19 @@ pub struct Printer {
 
 impl Printer {
     pub fn new(connection: Connection) -> Result<Self> {
+        Self::with(crate::Printer::new(connection)?)
+    }
+
+    /// See [`crate::Printer::custom`].
+    pub fn custom(driver: impl Driver + 'static) -> Result<Self> {
+        Self::with(crate::Printer::custom(driver))
+    }
+
+    fn with(printer: crate::Printer) -> Result<Self> {
         let runtime = Builder::new_current_thread().enable_all().build();
         let runtime = runtime.map_err(|error| Error::Setup(format!("no runtime for the network: {error}")))?;
 
-        Ok(Self { printer: crate::Printer::new(connection)?, runtime: Arc::new(runtime) })
+        Ok(Self { printer, runtime: Arc::new(runtime) })
     }
 
     pub fn kind(&self) -> Kind {

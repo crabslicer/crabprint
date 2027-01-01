@@ -46,6 +46,11 @@ impl Upload {
         self
     }
 
+    /// What the file is to be called on the printer.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// A name is a file's alone: no folders, and nothing that a printer could read as more than a name.
     pub(crate) fn check_name(&self) -> Result<()> {
         let bad = |c: char| c.is_control() || matches!(c, '/' | '\\' | '"');
@@ -57,7 +62,8 @@ impl Upload {
         Ok(())
     }
 
-    pub(crate) async fn open(self) -> Result<Pieces> {
+    /// Opens it to be sent, for a [`Driver`](crate::Driver).
+    pub async fn open(self) -> Result<Pieces> {
         let (source, size) = match self.content {
             Content::Bytes(bytes) => {
                 let size = bytes.len() as u64;
@@ -82,14 +88,14 @@ impl Upload {
     }
 }
 
-/// What is uploaded, piece by piece.
-pub(crate) struct Pieces {
+/// What is uploaded, piece by piece: see [`Upload::open`].
+pub struct Pieces {
     source: Source,
     progress: Option<Progress>,
-    pub size: u64,
+    pub(crate) size: u64,
 
     /// How much is on its way.
-    pub sent: Arc<AtomicU64>,
+    pub(crate) sent: Arc<AtomicU64>,
 }
 
 enum Source {
@@ -98,6 +104,14 @@ enum Source {
 }
 
 impl Pieces {
+    /// How many bytes there are in all.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// The next piece, which has 64 KiB at most, or nothing at the end. Who uploads is then told that it is on its way.
+    /// An error is for [`Error::File`]. A file that got shorter meanwhile ends before its size, which is not an error
+    /// here: compare the two before the printer may use it.
     pub async fn next(&mut self) -> io::Result<Option<Bytes>> {
         let piece = match &mut self.source {
             Source::Bytes(rest) => rest.split_to(rest.len().min(PIECE)),
@@ -120,6 +134,12 @@ impl Pieces {
         }
 
         Ok(Some(piece))
+    }
+}
+
+impl fmt::Debug for Pieces {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("Pieces").field("size", &self.size).finish_non_exhaustive()
     }
 }
 

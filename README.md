@@ -114,6 +114,42 @@ are on by default. Turn the default off to take only what you need.
 Each is written from public documentation of how the printer is spoken to. Please don't bring in code from OrcaSlicer or
 other slicers: their license is another one.
 
+### Your own kind of printer
+
+A printer that CrabPrint does not know needs a `Driver`, which can be in another project, open or closed:
+
+```rust
+use crabprint::{Abilities, Driver, Info, Kind, Printer, Result, State, Status, async_trait};
+
+struct LabPrinter;
+
+#[async_trait]
+impl Driver for LabPrinter {
+    fn kind(&self) -> Kind {
+        Kind::Other("lab-printer".into())
+    }
+
+    fn abilities(&self) -> Abilities {
+        Abilities::none()
+    }
+
+    async fn info(&self) -> Result<Info> {
+        Ok(Info::new(self.kind()))
+    }
+
+    async fn status(&self) -> Result<Status> {
+        Ok(Status::new(State::Idle)) // Ask the printer here.
+    }
+}
+
+let printer = Printer::custom(LabPrinter);
+```
+
+It can then be used and followed like any other printer. `upload`, `download`, `start`, `pause`, `resume` and `cancel` are
+added in the same way, each with its ability. CrabPrint checks files' names, and that the printer is free before a start.
+The rest is up to the driver, and the documentation of `Driver` tells what it has to keep to.
+[driver.rs](crates/crabprint/tests/driver.rs) has a whole one.
+
 ## Development
 
 `cargo test --all-features` runs the tests, which need no printer.
