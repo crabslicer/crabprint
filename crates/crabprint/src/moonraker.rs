@@ -20,23 +20,27 @@ pub struct Moonraker {
 impl Moonraker {
     pub fn new(connection: Connection) -> Result<Self> {
         let key = connection.key.as_deref().map(|key| ("x-api-key", key));
+
         Ok(Self { http: Http::new(&connection.address, key, connection.patience)? })
     }
 
     pub async fn info(&self) -> Result<Info> {
         let (state, server) = self.server().await?;
         let ready = state == "ready";
+
         // Klipper knows the name, and answers only while it runs. The name is not worth failing for.
         let name = match ready {
             true => ask(self.http.get("printer/info")).await.ok().and_then(|info| text(&info["hostname"])),
             false => None,
         };
+
         Ok(Info { kind: Kind::Moonraker, name, version: text(&server["moonraker_version"]), ready })
     }
 
     /// The state of Klipper, and all of what Moonraker says about itself.
     async fn server(&self) -> Result<(String, Value)> {
         let server = ask(self.http.get("server/info")).await?;
+
         match text(&server["klippy_state"]) {
             Some(state) => Ok((state, server)),
             None => Err(Error::Unexpected("it is not Moonraker, for it says nothing about Klipper".into())),
@@ -52,7 +56,9 @@ impl Moonraker {
             "extruder": ["temperature", "target"],
             "heater_bed": ["temperature", "target"],
         }});
+
         let request = self.http.post("printer/objects/query").timeout(self.http.patience());
+
         match ask(json_body(request, &objects)).await {
             Ok(answer) if answer["status"].is_object() => Ok(read_status(&answer["status"])),
             Ok(_) => Err(Error::Unexpected("the answer has no status".into())),
@@ -69,17 +75,22 @@ impl Moonraker {
 
     pub async fn upload(&self, upload: Upload) -> Result<Uploaded> {
         upload.check_name()?;
+
         let name = upload.name.clone();
         let form = Form::new().text("root", "gcodes");
         let answer = http::send_file(self.http.post("server/files/upload"), form, "file", upload).await?;
+
         // The printer may have given it another name.
         let path = text(&read(answer)?["item"]["path"]).unwrap_or(name);
+
         Ok(Uploaded { path })
     }
 
     pub async fn start(&self, file: &Uploaded) -> Result<()> {
         self.status().await?.check_can_start()?;
+
         let request = json_body(self.command_request("start"), &json!({ "filename": file.path }));
+
         ask(request).await.map(drop)
     }
 
@@ -110,6 +121,7 @@ async fn ask(request: RequestBuilder) -> Result<Value> {
 
 fn read(answer: Answer) -> Result<Value> {
     let mut body = answer.json()?;
+
     // Answers come in a "result", though the documentation shows most of them without.
     Ok(match body.get_mut("result") {
         Some(result) => result.take(),
@@ -120,11 +132,13 @@ fn read(answer: Answer) -> Result<Value> {
 fn read_status(objects: &Value) -> Status {
     let stats = &objects["print_stats"];
     let webhooks = &objects["webhooks"];
+
     match webhooks["state"].as_str() {
         None | Some("ready") => {}
         Some("startup") => return Status::only(State::Starting, text(&webhooks["state_message"])),
         Some(_) => return Status::only(State::NeedsAttention, text(&webhooks["state_message"])),
     }
+
     let state = match stats["state"].as_str() {
         Some("standby") => State::Idle,
         Some("printing") => State::Printing,
@@ -134,25 +148,32 @@ fn read_status(objects: &Value) -> Status {
         Some("error") => State::Failed,
         _ => State::Unknown,
     };
+
     let share = |value: &Value| value["progress"].as_f64().map(|progress| progress.clamp(0.0, 1.0));
+
     // The display's comes from the slicer, when it wrote any, and follows the time better than the place in the file.
     let progress = match state {
         State::Idle => None,
         State::Finished => Some(1.0),
         _ => share(&objects["display_status"]).or_else(|| share(&objects["virtual_sdcard"])),
     };
+
     let printed = match state {
         State::Idle => None,
         _ => stats["print_duration"].as_f64().and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()),
     };
+
     let remaining = match (progress, printed) {
         (Some(progress), Some(printed)) if state.is_busy() && progress >= ENOUGH_TO_GUESS => {
             Duration::try_from_secs_f64(printed.as_secs_f64() * (1.0 - progress) / progress).ok()
         }
+
         _ => None,
     };
+
     let temperature =
         |heater: &Value| Some(Temperature { now: heater["temperature"].as_f64()?, target: heater["target"].as_f64()? });
+
     Status {
         state,
         file: text(&stats["filename"]),

@@ -7,20 +7,28 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     /// The address, the key or the file's name can't be used. Nothing was sent.
     Setup(String),
+
     /// No connection to the printer. Nothing was sent.
     Unreachable(String),
+
     /// The connection was lost or the answer took too long. What was asked for may still have happened.
     NoAnswer(String),
+
     /// The printer wants an API key, or another one: also when the key may not do this.
     Key,
+
     /// The printer is already printing, or is printing the file that would be replaced.
     Busy,
+
     /// The printer can't print now, with its own words for why.
     NotReady(String),
+
     /// The printer said no.
     Refused { status: u16, message: String },
+
     /// The answer is not what this kind of printer gives: something else may be at the address.
     Unexpected(String),
+
     /// The file to send can't be read.
     File(io::Error),
 }

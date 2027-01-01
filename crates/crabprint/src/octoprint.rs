@@ -20,16 +20,20 @@ pub struct OctoPrint {
 impl OctoPrint {
     pub fn new(connection: Connection) -> Result<Self> {
         let key = connection.key.as_deref().map(|key| ("x-api-key", key));
+
         Ok(Self { http: Http::new(&connection.address, key, connection.patience)? })
     }
 
     pub async fn info(&self) -> Result<Info> {
         let version = ask(self.http.get("api/version")).await?;
+
         // Others speak this language too, and say their own name here.
         if !version["text"].as_str().is_some_and(|text| text.starts_with("OctoPrint")) {
             return Err(Error::Unexpected("it does not say that it is OctoPrint".into()));
         }
+
         let ready = self.printer().await?.is_some_and(|printer| printer["state"]["flags"]["operational"] == true);
+
         Ok(Info { kind: Kind::OctoPrint, name: None, version: text(&version["server"]), ready })
     }
 
@@ -44,36 +48,47 @@ impl OctoPrint {
 
     pub async fn status(&self) -> Result<Status> {
         let (job, printer) = tokio::try_join!(ask(self.http.get("api/job")), self.printer())?;
+
         let Some(printer) = printer else {
             let words = text(&job["error"]).or_else(|| text(&job["state"]));
             let words = words.unwrap_or_else(|| "OctoPrint is not connected to the printer".into());
+
             return Ok(Status::only(State::NeedsAttention, Some(words)));
         };
+
         if !printer["state"]["flags"].is_object() {
             return Err(Error::Unexpected("the answer has no state".into()));
         }
+
         Ok(read_status(&job, &printer))
     }
 
     pub async fn upload(&self, upload: Upload) -> Result<Uploaded> {
         upload.check_name()?;
+
         let form = Form::new().text("select", "false").text("print", "false");
         let answer = http::send_file(self.http.post("api/files/local"), form, "file", upload).await?;
+
         // The one reason here: it would replace the file that is printing.
         if answer.status == StatusCode::CONFLICT {
             return Err(Error::Busy);
         }
+
         let answer = read(answer)?;
+
         // OctoPrint changes names that it does not like. Without its name for the file, there is nothing to start.
         let path = text(&answer["files"]["local"]["path"]).or_else(|| text(&answer["file"]["path"]));
         let path = path.ok_or_else(|| Error::Unexpected("it does not say where it put the file".into()))?;
+
         Ok(Uploaded { path })
     }
 
     pub async fn start(&self, file: &Uploaded) -> Result<()> {
         self.status().await?.check_can_start()?;
+
         let folders = ["api", "files", "local"].into_iter().chain(file.path.split('/'));
         let request = self.http.post_to(folders).timeout(self.http.patience_to_act());
+
         ask(json_body(request, &json!({ "command": "select", "print": true }))).await.map(drop)
     }
 
@@ -92,6 +107,7 @@ impl OctoPrint {
 
     async fn command(&self, command: &Value) -> Result<()> {
         let request = self.http.post("api/job").timeout(self.http.patience_to_act());
+
         ask(json_body(request, command)).await.map(drop)
     }
 }
@@ -113,10 +129,12 @@ fn read_status(job: &Value, printer: &Value) -> Status {
     let flag = |name: &str| printer["state"]["flags"][name] == true;
     let now = &job["progress"];
     let file = &job["job"]["file"];
+
     // The documentation calls this a percentage, and shows a part of 1. The place in the file leaves no doubt.
     let place = now["filepos"].as_f64().zip(file["size"].as_f64()).filter(|(_, size)| *size > 0.0);
     let progress = place.map(|(at, size)| at / size).or_else(|| now["completion"].as_f64().map(|done| done / 100.0));
     let progress = progress.map(|progress| progress.clamp(0.0, 1.0));
+
     let state = if flag("error") || flag("closedOrError") {
         State::NeedsAttention
     } else if flag("paused") || flag("pausing") {
@@ -129,14 +147,18 @@ fn read_status(job: &Value, printer: &Value) -> Status {
     } else {
         State::Unknown
     };
+
     let seconds = |value: &Value| value.as_f64().and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+
     let temperature = |heater: &Value| {
         // No target is a heater that is off.
         Some(Temperature { now: heater["actual"].as_f64()?, target: heater["target"].as_f64().unwrap_or(0.0) })
     };
+
     // While idle, the file is only the one that is selected.
     let print = state.is_busy() || state == State::Finished;
     let troubled = state == State::NeedsAttention;
+
     Status {
         state,
         file: text(&file["path"]).or_else(|| text(&file["name"])).filter(|_| print),

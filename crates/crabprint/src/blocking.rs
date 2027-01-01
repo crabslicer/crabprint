@@ -21,6 +21,7 @@ impl Printer {
     pub fn new(connection: Connection) -> Result<Self> {
         let runtime = Builder::new_current_thread().enable_all().build();
         let runtime = runtime.map_err(|error| Error::Setup(format!("no runtime for the network: {error}")))?;
+
         Ok(Self { printer: crate::Printer::new(connection)?, runtime: Arc::new(runtime) })
     }
 

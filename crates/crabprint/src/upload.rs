@@ -34,15 +34,18 @@ impl Upload {
     /// Is told how many bytes of all are on their way.
     pub fn on_progress(mut self, progress: impl Fn(u64, u64) + Send + Sync + 'static) -> Self {
         self.progress = Some(Arc::new(progress));
+
         self
     }
 
     /// A name is a file's alone: no folders, and nothing that a printer could read as more than a name.
     pub(crate) fn check_name(&self) -> Result<()> {
         let bad = |c: char| c.is_control() || matches!(c, '/' | '\\' | '"');
+
         if self.name.is_empty() || self.name.starts_with('.') || self.name.contains(bad) {
             return Err(Error::Setup(format!("{:?} can't be the name of a file on a printer", self.name)));
         }
+
         Ok(())
     }
 }

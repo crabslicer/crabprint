@@ -85,6 +85,7 @@ impl Connection {
     /// The API key, if the printer asks for one.
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
+
         self
     }
 
@@ -92,6 +93,7 @@ impl Connection {
     /// get at least a minute, for the printer may first finish a move. An upload may take as long as it moves forward.
     pub fn patience(mut self, patience: Duration) -> Self {
         self.patience = patience;
+
         self
     }
 }
@@ -123,10 +125,13 @@ pub struct Abilities {
 #[non_exhaustive]
 pub struct Info {
     pub kind: Kind,
+
     /// Its name on the network.
     pub name: Option<String>,
+
     /// The version of the software that answers.
     pub version: Option<String>,
+
     /// Whether it can print now, as far as its software knows.
     pub ready: bool,
 }
@@ -150,12 +155,14 @@ impl Printer {
     /// Checks the connection's settings, but does not contact the printer: see [`Printer::info`].
     pub fn new(connection: Connection) -> Result<Self> {
         let kind = connection.kind;
+
         let system = match kind {
             #[cfg(feature = "moonraker")]
             Kind::Moonraker => System::Moonraker(moonraker::Moonraker::new(connection)?),
             #[cfg(feature = "octoprint")]
             Kind::OctoPrint => System::OctoPrint(octoprint::OctoPrint::new(connection)?),
         };
+
         Ok(Self { kind, system })
     }
 

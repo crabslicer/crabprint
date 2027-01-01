@@ -27,13 +27,16 @@ impl Watch {
             if let Some(next) = self.next {
                 sleep_until(next).await;
             }
+
             self.next = Some(Instant::now() + self.every);
+
             match self.printer.status().await {
                 Ok(status) if self.last.as_ref() == Some(&status) => {}
                 Ok(status) => {
                     self.last = Some(status.clone());
                     return Ok(status);
                 }
+
                 Err(error) => {
                     // What comes after an error is news, even if it is the same as before.
                     self.last = None;
