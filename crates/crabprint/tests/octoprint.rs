@@ -157,6 +157,44 @@ async fn download(Shared(shelf): Shared<Shelf>, Path(path): Path<String>, header
     }
 }
 
+/// A path is a folder when a file is in it.
+fn is_folder(fake: &Fake, path: &str) -> bool {
+    fake.files.iter().any(|(name, _)| name.starts_with(&format!("{path}/")))
+}
+
+async fn about(Shared(shelf): Shared<Shelf>, Path(path): Path<String>, headers: HeaderMap) -> Response {
+    if stranger(&headers) {
+        return no(StatusCode::FORBIDDEN);
+    }
+
+    let fake = shelf.lock().unwrap();
+
+    let kind = match fake.files.iter().any(|(name, _)| *name == path) {
+        true => "machinecode",
+        false if is_folder(&fake, &path) => "folder",
+        false => return no(StatusCode::NOT_FOUND),
+    };
+
+    json!({ "name": path, "path": path, "type": kind, "origin": "local" }).to_string().into_response()
+}
+
+/// As the real one, this takes folders too, with all that is in them.
+async fn delete(Shared(shelf): Shared<Shelf>, Path(path): Path<String>, headers: HeaderMap) -> Response {
+    if stranger(&headers) {
+        return no(StatusCode::FORBIDDEN);
+    }
+
+    let mut fake = shelf.lock().unwrap();
+
+    if fake.printing_file == Some(&path) {
+        return no(StatusCode::CONFLICT);
+    }
+
+    fake.files.retain(|(name, _)| *name != path && !name.starts_with(&format!("{path}/")));
+
+    StatusCode::NO_CONTENT.into_response()
+}
+
 async fn command(shelf: Shelf, to: String, headers: HeaderMap, body: Bytes) -> Response {
     if stranger(&headers) {
         return no(StatusCode::FORBIDDEN);
@@ -188,7 +226,7 @@ async fn start(fake: Fake) -> (Shelf, String) {
         .route("/api/printer", get(printer_now))
         .route("/api/job", get(job).post(to_job))
         .route("/api/files/local", post(upload))
-        .route("/api/files/local/{*path}", post(to_file))
+        .route("/api/files/local/{*path}", post(to_file).get(about).delete(delete))
         .route("/downloads/files/local/{*path}", get(download))
         .with_state(shelf.clone());
 
@@ -268,6 +306,23 @@ async fn gets_a_file_back() {
     assert!(matches!(printer(&address).download(&file, 3).await, Err(Error::TooLarge)));
     assert!(matches!(printer(&address).download(&Uploaded::at("gone.gcode"), 4).await, Err(Error::Missing)));
     assert!(matches!(stranger.download(&file, 4).await, Err(Error::Key)));
+}
+
+#[tokio::test]
+async fn deletes_a_file_but_no_folder_and_not_the_one_that_is_printing() {
+    let (shelf, address) = start(Fake { printing_file: Some("part.gcode"), ..fake() }).await;
+    let named = |name: &str| (name.to_owned(), b"G28".to_vec());
+    shelf.lock().unwrap().files = vec![named("part.gcode"), named("folder/a b.gcode"), named("folder/other.gcode")];
+    let stranger = Printer::new(Connection::octoprint(&address).key("wrong")).unwrap();
+    let printer = printer(&address);
+
+    printer.delete(&Uploaded::at("folder/a b.gcode")).await.unwrap();
+
+    assert!(matches!(printer.delete(&Uploaded::at("folder")).await, Err(Error::Missing)));
+    assert!(matches!(printer.delete(&Uploaded::at("gone.gcode")).await, Err(Error::Missing)));
+    assert!(matches!(printer.delete(&Uploaded::at("part.gcode")).await, Err(Error::Busy)));
+    assert!(matches!(stranger.delete(&Uploaded::at("folder/other.gcode")).await, Err(Error::Key)));
+    assert_eq!(shelf.lock().unwrap().files, [named("part.gcode"), named("folder/other.gcode")]);
 }
 
 #[tokio::test]

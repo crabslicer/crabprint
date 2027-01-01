@@ -120,6 +120,10 @@ async fn a_day_with_octoprint() {
 
         printer.cancel().await.unwrap();
         until(&printer, 15, |status| status.state == State::Idle).await;
+
+        printer.delete(&sent).await.unwrap();
+        assert!(matches!(printer.download(&sent, 1 << 20).await, Err(Error::Missing)));
+        assert!(matches!(printer.delete(&sent).await, Err(Error::Missing)));
     }
 
     // A long print, paused, resumed and canceled.
@@ -129,6 +133,7 @@ async fn a_day_with_octoprint() {
     printer.start(&long).await.unwrap();
     assert!(matches!(printer.start(&other).await, Err(Error::Busy)));
     assert!(matches!(printer.upload(Upload::bytes("long.gcode", "G28")).await, Err(Error::Busy)));
+    assert!(matches!(printer.delete(&long).await, Err(Error::Busy)));
 
     let printing = until(&printer, 15, |status| status.nozzle.is_some_and(|nozzle| nozzle.target == 60.0)).await;
     assert_eq!(printing.state, State::Printing);

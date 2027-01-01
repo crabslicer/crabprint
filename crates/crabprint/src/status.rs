@@ -91,6 +91,13 @@ impl Status {
         }
     }
 
+    /// Whether this file is printing, or may be: a printer does not always tell which one it is.
+    pub(crate) fn may_be_printing(&self, path: &str) -> bool {
+        let name = |path: &str| path.rsplit('/').next().unwrap_or_default().to_owned();
+
+        self.state.is_busy() && self.file.as_deref().is_none_or(|file| name(file) == name(path))
+    }
+
     pub(crate) fn check_can_start(self) -> Result<()> {
         match self.state {
             state if state.is_busy() => Err(Error::Busy),

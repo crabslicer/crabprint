@@ -240,6 +240,7 @@ impl fmt::Debug for Connection {
 pub struct Abilities {
     pub upload: bool,
     pub download: bool,
+    pub delete: bool,
     pub start: bool,
     pub pause: bool,
     pub resume: bool,
@@ -249,11 +250,11 @@ pub struct Abilities {
 /// For a [`Driver`], which then changes what is different.
 impl Abilities {
     pub fn all() -> Self {
-        Self { upload: true, download: true, start: true, pause: true, resume: true, cancel: true }
+        Self { upload: true, download: true, delete: true, start: true, pause: true, resume: true, cancel: true }
     }
 
     pub fn none() -> Self {
-        Self { upload: false, download: false, start: false, pause: false, resume: false, cancel: false }
+        Self { upload: false, download: false, delete: false, start: false, pause: false, resume: false, cancel: false }
     }
 }
 
@@ -409,6 +410,14 @@ impl Printer {
                 Err(Error::Setup("files can't be fetched from this kind of printer yet".into()))
             }
         }
+    }
+
+    /// Deletes a file from the printer, for good. It deletes no folders, and not the file that is printing, which gives
+    /// [`Error::Busy`].
+    pub async fn delete(&self, file: &Uploaded) -> Result<()> {
+        file.check_is_file()?;
+
+        ask!(self, printer => printer.delete(file))
     }
 
     /// Starts a file that is on the printer, unless it is busy.

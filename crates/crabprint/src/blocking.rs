@@ -62,6 +62,11 @@ impl Printer {
         self.runtime.block_on(self.printer.download(file, largest))
     }
 
+    /// See [`crate::Printer::delete`].
+    pub fn delete(&self, file: &Uploaded) -> Result<()> {
+        self.runtime.block_on(self.printer.delete(file))
+    }
+
     /// See [`crate::Printer::start`], above all for what to do after [`Error::NoAnswer`].
     pub fn start(&self, file: &Uploaded) -> Result<()> {
         self.runtime.block_on(self.printer.start(file))

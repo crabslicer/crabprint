@@ -173,6 +173,27 @@ async fn download(Shared(shelf): Shared<Shelf>, Path(path): Path<String>, header
     }
 }
 
+async fn delete(Shared(shelf): Shared<Shelf>, Path(path): Path<String>, headers: HeaderMap) -> Response {
+    let mut fake = shelf.lock().unwrap();
+
+    if let Some(answer) = guard(&fake, &headers, false) {
+        return answer;
+    }
+
+    if path == "part.gcode" && ["printing", "paused"].contains(&fake.state) {
+        return no(403, "File is loaded, DELETE not permitted");
+    }
+
+    let before = fake.files.len();
+    fake.files.retain(|(name, _)| *name != path);
+
+    if fake.files.len() == before {
+        return no(400, &format!("Invalid file path: gcodes/{path}"));
+    }
+
+    yes(&fake, json!({ "item": { "path": path, "root": "gcodes" }, "action": "delete_file" }))
+}
+
 async fn command(
     Shared(shelf): Shared<Shelf>,
     Path(command): Path<String>,
@@ -226,7 +247,7 @@ async fn start(fake: Fake) -> (Shelf, String) {
         .route("/printer/info", get(printer_info))
         .route("/printer/objects/query", post(query))
         .route("/server/files/upload", post(upload))
-        .route("/server/files/gcodes/{*path}", get(download))
+        .route("/server/files/gcodes/{*path}", get(download).delete(delete))
         .route("/printer/print/{command}", post(command))
         .layer(DefaultBodyLimit::disable())
         .with_state(shelf.clone());
@@ -327,6 +348,38 @@ async fn gets_a_file_back() {
     assert!(matches!(with_key.download(&Uploaded::at(odd), content.len() - 1).await, Err(Error::TooLarge)));
     assert!(matches!(with_key.download(&Uploaded::at("gone.gcode"), 9).await, Err(Error::Missing)));
     assert!(matches!(printer(&address).download(&Uploaded::at(odd), 9).await, Err(Error::Key)));
+}
+
+#[tokio::test]
+async fn deletes_a_file_but_not_the_one_that_is_printing() {
+    let (shelf, address) = start(Fake { key: Some("s3cret"), state: "printing", ..fake() }).await;
+    let odd = "folder/ünï a&b #2 50%.gcode";
+    let named = |name: &str| (name.to_owned(), b"G28".to_vec());
+    shelf.lock().unwrap().files = vec![named("part.gcode"), named(odd), named("other.gcode")];
+    let with_key = Printer::new(Connection::moonraker(&address).key("s3cret")).unwrap();
+
+    with_key.delete(&Uploaded::at(odd)).await.unwrap();
+    with_key.delete(&Uploaded::at("/other.gcode")).await.unwrap();
+
+    assert!(with_key.abilities().delete);
+    assert!(matches!(with_key.delete(&Uploaded::at("part.gcode")).await, Err(Error::Busy)));
+    assert!(matches!(with_key.delete(&Uploaded::at(odd)).await, Err(Error::Missing)));
+    assert!(matches!(printer(&address).delete(&Uploaded::at("part.gcode")).await, Err(Error::Key)));
+    assert_eq!(shelf.lock().unwrap().files, [named("part.gcode")]);
+}
+
+#[tokio::test]
+async fn deletes_nothing_that_is_not_the_path_of_a_file() {
+    let (shelf, address) = start(fake()).await;
+    shelf.lock().unwrap().files.push(("part.gcode".into(), vec![]));
+
+    for path in ["", "/", ".", "..", "folder/", "folder//part.gcode", "../part.gcode", "folder/../part.gcode", "a\nb"] {
+        let deleted = printer(&address).delete(&Uploaded::at(path)).await;
+
+        assert!(matches!(deleted, Err(Error::Setup(_))), "{path:?}: {deleted:?}");
+    }
+
+    assert_eq!(shelf.lock().unwrap().files.len(), 1);
 }
 
 #[tokio::test]

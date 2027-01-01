@@ -271,6 +271,12 @@ async fn ftp(shelf: Shelf, acceptor: TlsAcceptor, stream: TlsStream<TcpStream>) 
                 None => "550 No such file".into(),
             },
 
+            "DELE" => {
+                shelf.lock().unwrap().files.retain(|(name, _)| name != rest);
+
+                "250 It is gone".into()
+            }
+
             "PASV" => {
                 let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let port = listener.local_addr().unwrap().port();
@@ -580,6 +586,22 @@ async fn keeps_away_from_what_is_printing() {
 
     assert!(matches!(printer.start(&other).await, Err(Error::Busy)));
     assert!(shelf.lock().unwrap().commands.is_empty());
+}
+
+#[tokio::test]
+async fn deletes_a_file_but_not_the_one_that_is_printing() {
+    let (shelf, ports) = start(fake()).await;
+    shelf.lock().unwrap().report["gcode_state"] = "RUNNING".into();
+    shelf.lock().unwrap().report["subtask_name"] = "part".into();
+    let named = |name: &str| (name.to_owned(), b"PK".to_vec());
+    shelf.lock().unwrap().files = vec![named("part.gcode.3mf"), named("other.gcode.3mf")];
+    let printer = printer(ports);
+
+    printer.delete(&Uploaded::at("/other.gcode.3mf")).await.unwrap();
+
+    assert!(matches!(printer.delete(&Uploaded::at("other.gcode.3mf")).await, Err(Error::Missing)));
+    assert!(matches!(printer.delete(&Uploaded::at("part.gcode.3mf")).await, Err(Error::Busy)));
+    assert_eq!(shelf.lock().unwrap().files, [named("part.gcode.3mf")]);
 }
 
 #[tokio::test]

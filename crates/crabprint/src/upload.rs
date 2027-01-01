@@ -192,6 +192,18 @@ impl Uploaded {
         self
     }
 
+    /// Some printers would take the path of a folder, and delete all that is in it.
+    pub(crate) fn check_is_file(&self) -> Result<()> {
+        let bad =
+            |part: &str| part.is_empty() || part == "." || part == ".." || part.contains(|c: char| c.is_control());
+
+        if self.path.strip_prefix('/').unwrap_or(&self.path).split('/').any(bad) {
+            return Err(Error::Setup(format!("{:?} can't be the path of a file on a printer", self.path)));
+        }
+
+        Ok(())
+    }
+
     /// Where the printer keeps it, in its own words.
     pub fn path(&self) -> &str {
         &self.path

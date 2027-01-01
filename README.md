@@ -79,8 +79,8 @@ To try it on a printer:
 cargo run --features blocking --example printer -- moonraker 192.168.1.50 info
 ```
 
-It takes `octoprint`, `prusalink` and `bambu` too, and also does `status`, `watch`, `upload FILE`, `print FILE`, `pause`, `resume`
-and `cancel`. An API key goes in the environment variable `CRABPRINT_KEY`, and a login in `CRABPRINT_USER` and
+It takes `octoprint`, `prusalink` and `bambu` too, and also does `status`, `watch`, `upload FILE`, `print FILE`,
+`delete PATH`, `pause`, `resume` and `cancel`. An API key goes in the environment variable `CRABPRINT_KEY`, and a login in `CRABPRINT_USER` and
 `CRABPRINT_PASSWORD`. For Bambu Lab, the key is the access code, the serial number goes in `CRABPRINT_SERIAL`,
 and the features are `blocking,bambu`.
 
@@ -96,6 +96,7 @@ and the features are `blocking,bambu`.
 - **Large files need little memory.** They are read while they are sent.
 - **A print can be fetched back.** With Moonraker and OctoPrint, `download` gets its file, and `position` in the status
   tells how many bytes of it the printer has read.
+- **Deleting is for good,** and only for files: `delete` refuses folders, and the file that is printing.
 
 The printer has to be within reach: a server in the cloud needs a VPN, or a program near the printer.
 
@@ -145,8 +146,8 @@ impl Driver for LabPrinter {
 let printer = Printer::custom(LabPrinter);
 ```
 
-It can then be used and followed like any other printer. `upload`, `download`, `start`, `pause`, `resume` and `cancel` are
-added in the same way, each with its ability. CrabPrint checks files' names, and that the printer is free before a start.
+It can then be used and followed like any other printer. `upload`, `download`, `delete`, `start`, `pause`, `resume` and
+`cancel` are added in the same way, each with its ability. CrabPrint checks files' names, and that the printer is free before a start.
 The rest is up to the driver, and the documentation of `Driver` tells what it has to keep to.
 [driver.rs](crates/crabprint/tests/driver.rs) has a whole one.
 

@@ -101,6 +101,30 @@ impl PrusaLink {
         }
     }
 
+    pub async fn delete(&self, file: &Uploaded) -> Result<()> {
+        let path = files(&file.path);
+
+        // The same request would delete a folder.
+        let about = match self.get(&path).await {
+            Err(Error::Refused { status: 404, .. }) => return Err(Error::Missing),
+            about => about?,
+        };
+
+        match about["type"].as_str() {
+            Some("FOLDER") => return Err(Error::Missing),
+            Some(_) => {}
+            None => return Err(Error::Unexpected("it does not say whether this is a file".into())),
+        }
+
+        let request = self.request(Method::DELETE, &path).await?;
+
+        match http::send(request.timeout(self.http.patience_to_act())).await?.check() {
+            Err(Error::Refused { status: 404, .. }) => Err(Error::Missing),
+            Err(conflict @ Error::Refused { status: 409, .. }) => Err(self.why(conflict).await),
+            answer => answer.map(drop),
+        }
+    }
+
     pub async fn start(&self, file: &Uploaded) -> Result<()> {
         self.status().await?.check_can_start()?;
 

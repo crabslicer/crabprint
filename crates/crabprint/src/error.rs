@@ -17,7 +17,7 @@ pub enum Error {
     /// The printer wants a key or a password, or another one: also when it may not do this.
     Key,
 
-    /// The printer is already printing, or is printing the file that would be replaced.
+    /// The printer is already printing, or is printing the file that would be replaced or deleted.
     Busy,
 
     /// The file is not on the printer.

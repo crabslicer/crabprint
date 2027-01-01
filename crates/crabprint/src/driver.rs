@@ -73,6 +73,13 @@ pub trait Driver: Send + Sync {
         Err(unable("give files back"))
     }
 
+    /// Deletes a file from the printer. The path has been checked not to be empty and to have no `..` in it, and right
+    /// before this, [`Driver::status`] did not say that this file is printing. What turns out to be a folder has to stay,
+    /// with [`Error::Missing`].
+    async fn delete(&self, _file: &Uploaded) -> Result<()> {
+        Err(unable("delete files"))
+    }
+
     /// Starts a file that is on the printer. Right before this, [`Driver::status`] said that the printer is free.
     async fn start(&self, _file: &Uploaded) -> Result<()> {
         Err(unable("start a print"))
@@ -127,6 +134,16 @@ impl Checked<'_> {
         }
 
         Ok(content)
+    }
+
+    pub async fn delete(&self, file: &Uploaded) -> Result<()> {
+        can(self.0.abilities().delete, "delete files")?;
+
+        if self.0.status().await?.may_be_printing(file.path()) {
+            return Err(Error::Busy);
+        }
+
+        self.0.delete(file).await
     }
 
     pub async fn start(&self, file: &Uploaded) -> Result<()> {

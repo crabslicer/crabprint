@@ -12,9 +12,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use crabprint::blocking::Printer;
-use crabprint::{Connection, Upload};
+use crabprint::{Connection, Upload, Uploaded};
 
-const USAGE: &str = "printer moonraker|octoprint|prusalink|bambu ADDRESS info | status | watch | upload FILE | print FILE | pause | resume | cancel";
+const USAGE: &str = "printer moonraker|octoprint|prusalink|bambu ADDRESS info | status | watch | upload FILE | print FILE | delete PATH | pause | resume | cancel";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -66,6 +66,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
 
+        ["delete", path] => printer.delete(&Uploaded::at(*path))?,
         ["pause"] => printer.pause()?,
         ["resume"] => printer.resume()?,
         ["cancel"] => printer.cancel()?,

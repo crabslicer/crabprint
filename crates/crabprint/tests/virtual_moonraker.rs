@@ -143,6 +143,11 @@ async fn a_day_with_moonraker() {
     printer.cancel().await.unwrap();
     until(&printer, 15, |status| status.state == State::Canceled).await;
 
+    printer.delete(&sent).await.unwrap();
+
+    assert!(matches!(printer.download(&sent, 1 << 20).await, Err(Error::Missing)));
+    assert!(matches!(printer.delete(&sent).await, Err(Error::Missing)));
+
     // A long print, paused, resumed and canceled.
     let long = printer.upload(Upload::bytes("long.gcode", gcode(3000))).await.unwrap();
     let other = printer.upload(Upload::bytes("short.gcode", gcode(40))).await.unwrap();
@@ -151,6 +156,7 @@ async fn a_day_with_moonraker() {
 
     assert!(matches!(printer.start(&other).await, Err(Error::Busy)));
     assert!(matches!(printer.upload(Upload::bytes("long.gcode", "G28")).await, Err(Error::Busy)));
+    assert!(matches!(printer.delete(&long).await, Err(Error::Busy)));
     assert!(matches!(printer.resume().await, Err(Error::NotReady(_))));
 
     let printing = until(&printer, 30, |status| status.printed.is_some_and(|time| !time.is_zero())).await;

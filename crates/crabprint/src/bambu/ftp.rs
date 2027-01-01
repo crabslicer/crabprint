@@ -101,6 +101,16 @@ impl<'a> Ftp<'a> {
         }
     }
 
+    /// It deletes files alone: folders have a command of their own.
+    pub async fn delete(&mut self, path: &str) -> Result<()> {
+        // Here the printer's answer has the same number for a file that is not there and for one that has to stay.
+        self.size(path).await?;
+
+        let reply = self.command(&format!("DELE {path}")).await?;
+
+        if reply.code == 250 { Ok(()) } else { Err(reply.refused()) }
+    }
+
     async fn command(&mut self, command: &str) -> Result<Reply> {
         if command.contains(|c: char| c.is_control()) {
             return Err(Error::Setup("the file's name or the access code has a character that can't be sent".into()));

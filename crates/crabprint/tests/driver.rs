@@ -104,6 +104,14 @@ impl Driver for MadeUp {
         inside.file.as_ref().map(|(_, content)| content.clone().into()).ok_or(Error::Missing)
     }
 
+    async fn delete(&self, _file: &Uploaded) -> Result<()> {
+        let mut inside = self.0.lock().unwrap();
+        inside.calls.push("delete");
+        inside.file = None;
+
+        Ok(())
+    }
+
     async fn start(&self, _file: &Uploaded) -> Result<()> {
         self.call("start", State::Printing)
     }
@@ -196,6 +204,23 @@ async fn a_file_that_is_too_large_is_not_given_even_if_the_driver_does() {
 }
 
 #[tokio::test]
+async fn a_file_is_deleted_unless_it_is_printing() {
+    let made_up = MadeUp::new();
+    let printer = Printer::custom(made_up.clone());
+    let sent = printer.upload(Upload::bytes("bracket.gcode", "G28")).await.unwrap();
+    printer.start(&sent).await.unwrap();
+
+    assert!(matches!(printer.delete(&sent).await, Err(Error::Busy)));
+    assert!(matches!(printer.delete(&Uploaded::at("..")).await, Err(Error::Setup(_))));
+
+    printer.cancel().await.unwrap();
+    printer.delete(&sent).await.unwrap();
+
+    assert!(matches!(printer.download(&sent, 3).await, Err(Error::Missing)));
+    assert_eq!(made_up.calls(), ["upload", "start", "cancel", "delete"]);
+}
+
+#[tokio::test]
 async fn what_a_printer_is_not_able_to_do_never_reaches_its_driver() {
     let mut abilities = Abilities::all();
     abilities.start = false;
@@ -217,6 +242,7 @@ async fn calls_that_a_driver_leaves_out_give_an_error() {
 
     assert!(matches!(printer.upload(Upload::bytes("bracket.gcode", "G28")).await, Err(Error::Setup(_))));
     assert!(matches!(printer.download(&file, 100).await, Err(Error::Setup(_))));
+    assert!(matches!(printer.delete(&file).await, Err(Error::Setup(_))));
     assert!(matches!(printer.start(&file).await, Err(Error::Setup(_))));
     assert!(matches!(printer.pause().await, Err(Error::Setup(_))));
     assert!(matches!(printer.resume().await, Err(Error::Setup(_))));

@@ -162,19 +162,31 @@ impl Bambu {
             return Err(Error::Setup("Bambu Lab's printers take sliced .gcode.3mf files, and not plain G-code".into()));
         }
 
-        // Not all printers keep a file safe while they print it.
-        let status = self.status().await?;
-        let printing = status.file.as_deref().map(plain_name);
-
-        if status.state.is_busy() && printing.is_none_or(|name| name == plain_name(&upload.name)) {
-            return Err(Error::Busy);
-        }
+        self.check_is_not_printing(&upload.name).await?;
 
         let path = upload.name.clone();
         let pieces = upload.open().await?;
         Ftp::sign_in(&self.0.access).await?.store(&path, pieces).await?;
 
         Ok(Uploaded::at(path))
+    }
+
+    /// Not all printers keep a file safe while they print it.
+    async fn check_is_not_printing(&self, path: &str) -> Result<()> {
+        let status = self.status().await?;
+        let printing = status.file.as_deref().map(plain_name);
+
+        if status.state.is_busy() && printing.is_none_or(|name| name == plain_name(path)) {
+            return Err(Error::Busy);
+        }
+
+        Ok(())
+    }
+
+    pub async fn delete(&self, file: &Uploaded) -> Result<()> {
+        self.check_is_not_printing(&file.path).await?;
+
+        Ftp::sign_in(&self.0.access).await?.delete(file.path.trim_start_matches('/')).await
     }
 
     pub async fn start(&self, file: &Uploaded) -> Result<()> {

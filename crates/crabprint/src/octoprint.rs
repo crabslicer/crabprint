@@ -95,6 +95,30 @@ impl OctoPrint {
         }
     }
 
+    pub async fn delete(&self, file: &Uploaded) -> Result<()> {
+        let folders = ["api", "files", "local"].into_iter().chain(file.path.trim_start_matches('/').split('/'));
+        let url = self.http.url_to(folders);
+
+        // The same request would delete a folder, with all that is in it.
+        let about = match ask(self.http.request(Method::GET, url.clone()).timeout(self.http.patience())).await {
+            Err(Error::Refused { status: 404, .. }) => return Err(Error::Missing),
+            about => about?,
+        };
+
+        match about["type"].as_str() {
+            Some("folder") => return Err(Error::Missing),
+            Some(_) => {}
+            None => return Err(Error::Unexpected("it does not say whether this is a file".into())),
+        }
+
+        match ask(self.http.request(Method::DELETE, url).timeout(self.http.patience_to_act())).await {
+            Err(Error::Refused { status: 404, .. }) => Err(Error::Missing),
+            // The one reason here: it is printing.
+            Err(Error::Refused { status: 409, .. }) => Err(Error::Busy),
+            answer => answer.map(drop),
+        }
+    }
+
     pub async fn start(&self, file: &Uploaded) -> Result<()> {
         self.status().await?.check_can_start()?;
 

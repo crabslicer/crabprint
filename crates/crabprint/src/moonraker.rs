@@ -101,6 +101,26 @@ impl Moonraker {
         http::fetch_file(self.http.request(Method::GET, self.http.url_to(folders)), largest, self.http.patience()).await
     }
 
+    pub async fn delete(&self, file: &Uploaded) -> Result<()> {
+        let folders = ["server", "files", "gcodes"].into_iter().chain(file.path.trim_start_matches('/').split('/'));
+        let request = self.http.request(Method::DELETE, self.http.url_to(folders));
+        let answer = http::send(request.timeout(self.http.patience_to_act())).await?;
+
+        // The file is in use.
+        if answer.status == StatusCode::FORBIDDEN && self.status().await?.state.is_busy() {
+            return Err(Error::Busy);
+        }
+
+        match read(answer) {
+            Err(Error::Refused { status: 404, .. }) => Err(Error::Missing),
+            // Also for a folder, which has a request of its own.
+            Err(Error::Refused { status: 400, message }) if message.contains("Invalid file path") => {
+                Err(Error::Missing)
+            }
+            answer => answer.map(drop),
+        }
+    }
+
     pub async fn start(&self, file: &Uploaded) -> Result<()> {
         self.status().await?.check_can_start()?;
 

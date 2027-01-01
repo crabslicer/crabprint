@@ -125,6 +125,10 @@ async fn answer(Shared(shelf): Shared<Shelf>, request: Request) -> Response {
 
                 status
             }
+            "/api/v1/files/usb" | "/api/v1/files/usb/folder" => json!({ "name": "folder", "type": "FOLDER" }),
+            path if path.starts_with("/api/v1/files/usb/") && !path.ends_with("gone.gcode") => {
+                json!({ "name": "part.gcode", "type": "PRINT_FILE" })
+            }
             _ => return no(StatusCode::NOT_FOUND),
         };
 
@@ -246,6 +250,26 @@ async fn sends_and_starts() {
     printer.start(&sent).await.unwrap();
 
     assert_eq!(done(&shelf), [format!("PUT {path}"), format!("POST {path}")]);
+}
+
+#[tokio::test]
+async fn deletes_a_file_but_no_folder_and_not_the_one_that_is_printing() {
+    let (shelf, address) = start(fake()).await;
+    let printer = printer(&address);
+
+    printer.delete(&Uploaded::at("usb/my part.gcode")).await.unwrap();
+
+    assert!(matches!(printer.delete(&Uploaded::at("usb/folder")).await, Err(Error::Missing)));
+    assert!(matches!(printer.delete(&Uploaded::at("usb")).await, Err(Error::Missing)));
+    assert!(matches!(printer.delete(&Uploaded::at("usb/gone.gcode")).await, Err(Error::Missing)));
+
+    {
+        let mut fake = shelf.lock().unwrap();
+        (fake.conflict, fake.state, fake.job) = (true, "PRINTING", Some(7));
+    }
+
+    assert!(matches!(printer.delete(&Uploaded::at("usb/part.gcode")).await, Err(Error::Busy)));
+    assert_eq!(done(&shelf), ["DELETE /api/v1/files/usb/my%20part.gcode"]);
 }
 
 #[tokio::test]
