@@ -10,8 +10,8 @@ CrabPrint is a library for apps and servers that use 3D printers on their own ne
 it takes a finished file, gives it to the printer, and tells how the print is going.
 
 > [!IMPORTANT]
-> CrabPrint is new. It is tested with OctoPrint 2.0.3 and its virtual printer, and against stand-ins for Moonraker
-> and PrusaLink, but not yet with a real printer. Nothing is published to crates.io yet.
+> CrabPrint is new. It is tested with OctoPrint 2.0.3 and its virtual printer, and against stand-ins for Moonraker,
+> PrusaLink and Bambu Lab, but not yet with a real printer. Nothing is published to crates.io yet.
 
 ## Use it
 
@@ -44,6 +44,33 @@ Connection::prusalink("192.168.1.50").login("maker", "the password")
 PrusaLink's user name and password are in the printer's network settings. Files go to the first storage that takes them,
 or to the one in `.storage("usb")`.
 
+### Bambu Lab
+
+This needs the feature `bambu`:
+
+```toml
+crabprint = { git = "https://github.com/crabslicer/crabprint", features = ["bambu"] }
+```
+
+```rust
+let printer = Printer::new(Connection::bambu("192.168.1.50", "the serial number").key("the access code"))?;
+let sent = printer.upload(Upload::file("bracket.gcode.3mf", "out/bracket.gcode.3mf")).await?;
+printer.start(&sent.from_slots([Some(0)])).await?;
+```
+
+- **The printer's settings decide what works.** Following it needs LAN mode. Start, pause, resume and cancel also
+  need Developer Mode, and give the error `Locked` without it. In LAN mode the printer does not
+  use Bambu Lab's cloud, nor the phone app.
+- **It takes sliced `.gcode.3mf` files**, and not plain G-code.
+- **Filament** comes from the spool outside, or with `from_slots` from the AMS, with one slot for each filament in the
+  file. Look at your first print: this is from notes that don't agree with each other.
+- **The printer has to prove who it is** before it gets the access code, with a certificate from Bambu Lab for its serial
+  number. A new model may have one that CrabPrint does not know yet. Please open an issue then.
+- **It is asked for its status over one connection**, which stays open while the `Printer` is there.
+
+CrabPrint uses only the local network, and only what the printer's own settings allow. It has nothing of Bambu Lab's
+network plugin.
+
 It is async, on Tokio. With the feature `blocking`, `crabprint::blocking` has the same calls for programs without async.
 
 To try it on a printer:
@@ -52,9 +79,10 @@ To try it on a printer:
 cargo run --features blocking --example printer -- moonraker 192.168.1.50 info
 ```
 
-It takes `octoprint` and `prusalink` too, and also does `status`, `watch`, `upload FILE`, `print FILE`, `pause`, `resume`
+It takes `octoprint`, `prusalink` and `bambu` too, and also does `status`, `watch`, `upload FILE`, `print FILE`, `pause`, `resume`
 and `cancel`. An API key goes in the environment variable `CRABPRINT_KEY`, and a login in `CRABPRINT_USER` and
-`CRABPRINT_PASSWORD`.
+`CRABPRINT_PASSWORD`. For Bambu Lab, the key is the access code, the serial number goes in `CRABPRINT_SERIAL`,
+and the features are `blocking,bambu`.
 
 ## What to expect
 
@@ -74,12 +102,12 @@ The printer has to be within reach: a server in the cloud needs a VPN, or a prog
 - [x] Klipper, through [Moonraker](https://moonraker.readthedocs.io)
 - [x] [OctoPrint](https://octoprint.org)
 - [x] Prusa, through [PrusaLink](https://github.com/prusa3d/Prusa-Link-Web/tree/master/spec) on the local network
-- [ ] Bambu Lab, on the local network ([#4](https://github.com/crabslicer/crabprint/issues/4))
+- [x] Bambu Lab, on the local network
 
 What else is left is in the [issues](https://github.com/crabslicer/crabprint/issues). Have a printer? [Trying it out](https://github.com/crabslicer/crabprint/issues/1) helps the most.
 
-Each has a Cargo feature, `moonraker`, `octoprint` and `prusalink`, and all are on by default. Turn the default off to take only
-what you need.
+Each has a Cargo feature: `moonraker`, `octoprint`, `prusalink` and `bambu`. All but `bambu`, which needs more libraries,
+are on by default. Turn the default off to take only what you need.
 
 Each is written from public documentation of how the printer is spoken to. Please don't bring in code from OrcaSlicer or
 other slicers: their license is another one.

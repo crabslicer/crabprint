@@ -16,13 +16,16 @@
 //! Nothing is saved: the address and the key come from the caller, and are never written to a file or a log. To stop a
 //! call, drop its future.
 //!
-//! Each printer's software has a feature of its own, and all of them are on by default. The feature `blocking` adds the
-//! same calls without async.
+//! Each printer's software has a feature of its own, and they are on by default, except `bambu`, which needs more
+//! libraries. The feature `blocking` adds the same calls without async.
 
-#[cfg(not(any(feature = "moonraker", feature = "octoprint", feature = "prusalink")))]
-compile_error!("crabprint needs the feature of at least one printer's software: moonraker, octoprint or prusalink");
+#[cfg(not(any(feature = "moonraker", feature = "octoprint", feature = "prusalink", feature = "bambu")))]
+compile_error!("crabprint needs the feature of at least one kind of printer: moonraker, octoprint, prusalink or bambu");
 
+#[cfg(feature = "bambu")]
+mod bambu;
 mod error;
+#[cfg(any(feature = "moonraker", feature = "octoprint", feature = "prusalink"))]
 mod http;
 #[cfg(feature = "moonraker")]
 mod moonraker;
@@ -59,6 +62,10 @@ pub enum Kind {
     /// PrusaLink, in Prusa's printers.
     #[cfg(feature = "prusalink")]
     PrusaLink,
+
+    /// Bambu Lab's printers, on the local network.
+    #[cfg(feature = "bambu")]
+    Bambu,
 }
 
 /// Where a printer is, and how to get in.
@@ -74,6 +81,16 @@ pub struct Connection {
 
     #[cfg(feature = "prusalink")]
     storage: Option<String>,
+
+    #[cfg(feature = "bambu")]
+    serial: Option<String>,
+
+    /// For MQTT and for files.
+    #[cfg(feature = "bambu")]
+    ports: Option<(u16, u16)>,
+
+    #[cfg(feature = "bambu")]
+    trusted: Vec<Vec<u8>>,
 }
 
 #[cfg(feature = "prusalink")]
@@ -123,7 +140,44 @@ impl Connection {
             login: None,
             #[cfg(feature = "prusalink")]
             storage: None,
+            #[cfg(feature = "bambu")]
+            serial: None,
+            #[cfg(feature = "bambu")]
+            ports: None,
+            #[cfg(feature = "bambu")]
+            trusted: vec![],
         }
+    }
+
+    /// A printer from Bambu Lab on the local network, by its host name or IP address and its serial number. Its
+    /// [`key`](Connection::key) is the access code, in the printer's network settings.
+    ///
+    /// Following it needs LAN mode, and sending commands also Developer Mode: without that they give
+    /// [`Error::Locked`]. Both are in the printer's settings. In LAN mode the printer does not use Bambu Lab's cloud.
+    #[cfg(feature = "bambu")]
+    pub fn bambu(address: impl Into<String>, serial: impl Into<String>) -> Self {
+        let mut connection = Self::to(Kind::Bambu, address.into());
+        connection.serial = Some(serial.into());
+
+        connection
+    }
+
+    /// Where a Bambu Lab printer is reached when something in between passes it on: the ports for MQTT and for files,
+    /// which are 8883 and 990 at the printer itself.
+    #[cfg(feature = "bambu")]
+    pub fn ports(mut self, mqtt: u16, files: u16) -> Self {
+        self.ports = Some((mqtt, files));
+
+        self
+    }
+
+    /// Also trusts Bambu Lab printers with a certificate that is signed by this one, as DER. It is for new models that
+    /// CrabPrint does not know yet. Whoever has its key can pass for any printer, and gets the access code.
+    #[cfg(feature = "bambu")]
+    pub fn trust(mut self, certificate: impl Into<Vec<u8>>) -> Self {
+        self.trusted.push(certificate.into());
+
+        self
     }
 
     /// The user name and the password, for PrusaLink. The password itself is never sent, also not over `http://`.
@@ -142,7 +196,7 @@ impl Connection {
         self
     }
 
-    /// The API key, if the printer asks for one.
+    /// The API key, if the printer asks for one. For Bambu Lab it is the access code.
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
 
@@ -211,6 +265,8 @@ enum System {
     OctoPrint(octoprint::OctoPrint),
     #[cfg(feature = "prusalink")]
     PrusaLink(prusalink::PrusaLink),
+    #[cfg(feature = "bambu")]
+    Bambu(bambu::Bambu),
 }
 
 /// Asks the system that the printer has. All of them have the same calls.
@@ -223,6 +279,8 @@ macro_rules! ask {
             System::OctoPrint($system) => $call.await,
             #[cfg(feature = "prusalink")]
             System::PrusaLink($system) => $call.await,
+            #[cfg(feature = "bambu")]
+            System::Bambu($system) => $call.await,
         }
     };
 }
@@ -237,6 +295,11 @@ impl Printer {
             return Err(Error::Setup("a login and a storage are only for PrusaLink".into()));
         }
 
+        #[cfg(feature = "bambu")]
+        if kind != Kind::Bambu && (connection.ports.is_some() || !connection.trusted.is_empty()) {
+            return Err(Error::Setup("ports and trusted certificates are only for Bambu Lab".into()));
+        }
+
         let system = match kind {
             #[cfg(feature = "moonraker")]
             Kind::Moonraker => System::Moonraker(moonraker::Moonraker::new(connection)?),
@@ -244,6 +307,8 @@ impl Printer {
             Kind::OctoPrint => System::OctoPrint(octoprint::OctoPrint::new(connection)?),
             #[cfg(feature = "prusalink")]
             Kind::PrusaLink => System::PrusaLink(prusalink::PrusaLink::new(connection)?),
+            #[cfg(feature = "bambu")]
+            Kind::Bambu => System::Bambu(bambu::Bambu::new(connection)?),
         };
 
         Ok(Self { kind, system })

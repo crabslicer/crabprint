@@ -8,9 +8,14 @@ publish.workspace = true
 
 [features]
 default = ["moonraker", "octoprint", "prusalink"]
-moonraker = []
-octoprint = []
-prusalink = ["dep:digest_auth"]
+moonraker = ["http"]
+octoprint = ["http"]
+prusalink = ["http", "dep:digest_auth"]
+bambu = ["dep:rustls", "dep:tokio-rustls", "dep:x509-parser", "tokio/net", "tokio/sync"]
+
+# For the others here, and nothing by itself.
+http = ["dep:futures-util", "dep:reqwest"]
+
 # The same calls without async, in crabprint::blocking.
 blocking = ["tokio/rt"]
 
@@ -31,19 +36,28 @@ name = "prusalink"
 required-features = ["prusalink"]
 
 [[test]]
+name = "bambu"
+required-features = ["bambu"]
+
+[[test]]
 name = "virtual_octoprint"
 required-features = ["octoprint"]
 
 [dependencies]
 bytes = "1.12.2"
 digest_auth = { version = "0.4.0", optional = true }
-futures-util = "0.3.34"
-reqwest = { version = "0.13.6", default-features = false, features = ["rustls", "multipart", "stream"] }
+futures-util = { version = "0.3.34", optional = true }
+reqwest = { version = "0.13.6", default-features = false, features = ["rustls", "multipart", "stream"], optional = true }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
 serde_json = "1.0.158"
 tokio = { version = "1.55.1", features = ["fs", "io-util", "time", "macros"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"], optional = true }
+x509-parser = { version = "0.18.1", optional = true }
 
 [dev-dependencies]
 axum = { version = "0.8.9", features = ["multipart"] }
 md-5 = "0.11"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 tempfile = "3.27.0"
 tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros", "net"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }

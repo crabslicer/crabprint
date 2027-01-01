@@ -80,7 +80,7 @@ impl OctoPrint {
         let path = text(&answer["files"]["local"]["path"]).or_else(|| text(&answer["file"]["path"]));
         let path = path.ok_or_else(|| Error::Unexpected("it does not say where it put the file".into()))?;
 
-        Ok(Uploaded { path })
+        Ok(Uploaded::at(path))
     }
 
     pub async fn start(&self, file: &Uploaded) -> Result<()> {

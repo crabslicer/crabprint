@@ -31,4 +31,5 @@ jobs:
       - run: cargo clippy --locked --all-targets --no-default-features --features moonraker -- -D warnings
       - run: cargo clippy --locked --all-targets --no-default-features --features octoprint -- -D warnings
       - run: cargo clippy --locked --all-targets --no-default-features --features prusalink -- -D warnings
+      - run: cargo clippy --locked --all-targets --no-default-features --features bambu -- -D warnings
       - run: cargo test --all-features --locked

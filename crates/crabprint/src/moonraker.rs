@@ -83,7 +83,7 @@ impl Moonraker {
         // The printer may have given it another name.
         let path = text(&read(answer)?["item"]["path"]).unwrap_or(name);
 
-        Ok(Uploaded { path })
+        Ok(Uploaded::at(path))
     }
 
     pub async fn start(&self, file: &Uploaded) -> Result<()> {

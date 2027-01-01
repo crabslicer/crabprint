@@ -26,7 +26,10 @@ pub enum Error {
     /// The printer can't print now, with its own words for why.
     NotReady(String),
 
-    /// The printer said no.
+    /// The printer takes no commands from the network. On one from Bambu Lab, switch on Developer Mode.
+    Locked,
+
+    /// The printer said no. The status is its own number for why, or 0 if it gave none.
     Refused { status: u16, message: String },
 
     /// The answer is not what this kind of printer gives: something else may be at the address.
@@ -46,6 +49,8 @@ impl fmt::Display for Error {
             Self::Busy => f.write_str("the printer is already printing"),
             Self::Missing => f.write_str("the file is not on the printer"),
             Self::NotReady(why) => write!(f, "the printer is not ready: {why}"),
+            Self::Locked => f.write_str("the printer takes no commands from the network: switch on its Developer Mode"),
+            Self::Refused { status: 0, message } => write!(f, "the printer said no: {message}"),
             Self::Refused { status, message } => write!(f, "the printer said no ({status}): {message}"),
             Self::Unexpected(why) => write!(f, "this does not answer like the printer it should be: {why}"),
             Self::File(error) => write!(f, "the file can't be read: {error}"),

@@ -74,7 +74,7 @@ impl PrusaLink {
 
         match http::send_plain_file(request, upload).await?.check() {
             Err(conflict @ Error::Refused { status: 409, .. }) => Err(self.why(conflict).await),
-            answer => answer.map(|_| Uploaded { path }),
+            answer => answer.map(|_| Uploaded::at(path)),
         }
     }
 

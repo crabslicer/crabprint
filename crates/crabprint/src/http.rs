@@ -15,16 +15,12 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Client, RequestBuilder, StatusCode, Url, redirect};
 use serde_json::Value;
-use tokio::io::AsyncReadExt;
 
-use crate::upload::{Content, Progress};
+use crate::upload::{Pieces, STALLED};
 use crate::{Error, Result, Upload};
 
 /// More than any answer that is read here. It keeps a stranger at the address from filling the memory.
 const LARGEST_ANSWER: usize = 4 << 20;
-const PIECE: usize = 64 << 10;
-/// An upload that does not move for this long is lost. At its end the printer also reads through the file.
-const STALLED: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone)]
 pub struct Http {
@@ -194,9 +190,10 @@ pub async fn send(request: RequestBuilder) -> Result<Answer> {
 #[cfg(any(feature = "moonraker", feature = "octoprint"))]
 pub async fn send_file(request: RequestBuilder, form: Form, field: &'static str, upload: Upload) -> Result<Answer> {
     let name = upload.name.clone();
-    let (body, size, sent) = open(upload).await?;
+    let pieces = upload.open().await?;
+    let (size, sent) = (pieces.size, pieces.sent.clone());
 
-    let part = Part::stream_with_length(body, size).file_name(name);
+    let part = Part::stream_with_length(body(pieces), size).file_name(name);
     let part = part.mime_str("application/octet-stream").expect("a fixed type");
 
     while_it_moves(request.multipart(form.part(field, part)), sent).await
@@ -205,49 +202,18 @@ pub async fn send_file(request: RequestBuilder, form: Form, field: &'static str,
 /// Sends the file and nothing around it, for as long as it moves forward.
 #[cfg(feature = "prusalink")]
 pub async fn send_plain_file(request: RequestBuilder, upload: Upload) -> Result<Answer> {
-    let (body, size, sent) = open(upload).await?;
+    let pieces = upload.open().await?;
+    let (size, sent) = (pieces.size, pieces.sent.clone());
 
-    while_it_moves(request.header(CONTENT_LENGTH, size).body(body), sent).await
+    while_it_moves(request.header(CONTENT_LENGTH, size).body(body(pieces)), sent).await
 }
 
-/// The content, its size, and a count of what is on its way.
-async fn open(upload: Upload) -> Result<(Body, u64, Arc<AtomicU64>)> {
-    let sent = Arc::new(AtomicU64::new(0));
-    let Upload { content, progress, .. } = upload;
+fn body(pieces: Pieces) -> Body {
+    Body::wrap_stream(stream::try_unfold(pieces, |mut pieces| async move {
+        let piece = pieces.next().await?;
 
-    let (body, size) = match content {
-        Content::Bytes(bytes) => {
-            let size = bytes.len() as u64;
-
-            let pieces =
-                (0..bytes.len()).step_by(PIECE).map(move |at| Ok(bytes.slice(at..bytes.len().min(at + PIECE))));
-
-            (counted(stream::iter(pieces.collect::<Vec<_>>()), size, sent.clone(), progress), size)
-        }
-
-        Content::File(path) => {
-            let file = tokio::fs::File::open(path).await.map_err(Error::File)?;
-            let about = file.metadata().await.map_err(Error::File)?;
-
-            if !about.is_file() {
-                return Err(Error::File(io::Error::new(io::ErrorKind::InvalidInput, "it is not a file")));
-            }
-
-            let size = about.len();
-
-            // No more than the size that was announced, should the file grow meanwhile.
-            let pieces = stream::try_unfold(file.take(size), |mut file| async move {
-                let mut piece = Vec::with_capacity(PIECE);
-                let read = (&mut file).take(PIECE as u64).read_to_end(&mut piece).await?;
-
-                Ok((read > 0).then(|| (Bytes::from(piece), file)))
-            });
-
-            (counted(pieces, size, sent.clone(), progress), size)
-        }
-    };
-
-    Ok((body, size, sent))
+        Ok::<_, io::Error>(piece.map(|piece| (piece, pieces)))
+    }))
 }
 
 async fn while_it_moves(request: RequestBuilder, sent: Arc<AtomicU64>) -> Result<Answer> {
@@ -270,23 +236,6 @@ async fn while_it_moves(request: RequestBuilder, sent: Arc<AtomicU64>) -> Result
             }
         }
     }
-}
-
-fn counted(
-    pieces: impl futures_util::Stream<Item = io::Result<Bytes>> + Send + 'static,
-    size: u64,
-    sent: Arc<AtomicU64>,
-    progress: Option<Progress>,
-) -> Body {
-    Body::wrap_stream(pieces.inspect(move |piece| {
-        if let Ok(piece) = piece {
-            let now = sent.fetch_add(piece.len() as u64, Ordering::Relaxed) + piece.len() as u64;
-
-            if let Some(progress) = &progress {
-                progress(now, size);
-            }
-        }
-    }))
 }
 
 fn base(address: &str) -> Result<Url> {

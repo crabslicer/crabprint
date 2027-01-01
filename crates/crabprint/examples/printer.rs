@@ -1,5 +1,6 @@
 //! Tries CrabPrint on a printer. An API key goes in CRABPRINT_KEY, and a login for PrusaLink in
-//! CRABPRINT_USER and CRABPRINT_PASSWORD.
+//! CRABPRINT_USER and CRABPRINT_PASSWORD. Bambu Lab wants its access code in CRABPRINT_KEY, and its serial number in
+//! CRABPRINT_SERIAL, and the feature `bambu` too.
 //!
 //!     cargo run --features blocking --example printer -- moonraker 192.168.1.50 info
 //!     cargo run --features blocking --example printer -- moonraker 192.168.1.50 upload part.gcode
@@ -13,7 +14,7 @@ use std::time::Duration;
 use crabprint::blocking::Printer;
 use crabprint::{Connection, Upload};
 
-const USAGE: &str = "printer moonraker|octoprint|prusalink ADDRESS info | status | watch | upload FILE | print FILE | pause | resume | cancel";
+const USAGE: &str = "printer moonraker|octoprint|prusalink|bambu ADDRESS info | status | watch | upload FILE | print FILE | pause | resume | cancel";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -24,6 +25,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         "moonraker" => Connection::moonraker(*address),
         "octoprint" => Connection::octoprint(*address),
         "prusalink" => Connection::prusalink(*address),
+        #[cfg(feature = "bambu")]
+        "bambu" => {
+            let serial = std::env::var("CRABPRINT_SERIAL").map_err(|_| "the serial number goes in CRABPRINT_SERIAL")?;
+
+            Connection::bambu(*address, serial)
+        }
         _ => return Err(USAGE.into()),
     };
 
