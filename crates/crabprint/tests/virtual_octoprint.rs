@@ -112,6 +112,8 @@ async fn a_day_with_octoprint() {
     {
         let sent = printer.upload(Upload::bytes(name, gcode(200))).await.unwrap();
         assert_eq!(sent.path(), expected);
+        assert_eq!(printer.download(&sent, 1 << 20).await.unwrap(), gcode(200));
+        assert!(matches!(stranger.download(&sent, 1 << 20).await, Err(Error::Key)));
 
         printer.start(&sent).await.unwrap();
         assert_eq!(printer.status().await.unwrap().file.as_deref(), Some(expected));

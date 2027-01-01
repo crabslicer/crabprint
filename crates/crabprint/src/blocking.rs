@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
 use tokio::runtime::{Builder, Runtime};
 
 use crate::{Abilities, Connection, Error, Info, Kind, Result, Status, Upload, Uploaded};
@@ -45,6 +46,11 @@ impl Printer {
     /// See [`crate::Printer::upload`].
     pub fn upload(&self, upload: Upload) -> Result<Uploaded> {
         self.runtime.block_on(self.printer.upload(upload))
+    }
+
+    /// See [`crate::Printer::download`].
+    pub fn download(&self, file: &Uploaded, largest: usize) -> Result<Bytes> {
+        self.runtime.block_on(self.printer.download(file, largest))
     }
 
     /// See [`crate::Printer::start`], above all for what to do after [`Error::NoAnswer`].

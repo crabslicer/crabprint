@@ -20,8 +20,11 @@ pub enum Error {
     /// The printer is already printing, or is printing the file that would be replaced.
     Busy,
 
-    /// The file to start is not on the printer.
+    /// The file is not on the printer.
     Missing,
+
+    /// The file on the printer is larger than was allowed.
+    TooLarge,
 
     /// The printer can't print now, with its own words for why.
     NotReady(String),
@@ -48,6 +51,7 @@ impl fmt::Display for Error {
             Self::Key => f.write_str("the printer wants a key or a password, or another one"),
             Self::Busy => f.write_str("the printer is already printing"),
             Self::Missing => f.write_str("the file is not on the printer"),
+            Self::TooLarge => f.write_str("the file on the printer is too large"),
             Self::NotReady(why) => write!(f, "the printer is not ready: {why}"),
             Self::Locked => f.write_str("the printer takes no commands from the network: switch on its Developer Mode"),
             Self::Refused { status: 0, message } => write!(f, "the printer said no: {message}"),

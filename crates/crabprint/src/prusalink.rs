@@ -259,6 +259,7 @@ fn read_status(status: &Value, job: &Value) -> Status {
         state,
         file: text(&job["file"]["display_name"]).or_else(|| text(&job["file"]["name"])),
         progress: now["progress"].as_f64().map(|percent| (percent / 100.0).clamp(0.0, 1.0)),
+        position: None,
         printed: seconds(&now["time_printing"]),
         remaining: seconds(&now["time_remaining"]).filter(|_| state.is_busy()),
         nozzle: temperature("temp_nozzle", "target_nozzle"),

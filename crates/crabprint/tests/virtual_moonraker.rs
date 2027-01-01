@@ -133,6 +133,8 @@ async fn a_day_with_moonraker() {
     let sent = printer.upload(Upload::bytes(odd, gcode(200))).await.unwrap();
 
     assert_eq!(sent.path(), odd);
+    assert_eq!(printer.download(&sent, 1 << 20).await.unwrap(), gcode(200));
+    assert!(matches!(printer.download(&Uploaded::at("no such.gcode"), 1 << 20).await, Err(Error::Missing)));
 
     printer.start(&sent).await.unwrap();
 

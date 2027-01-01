@@ -60,6 +60,9 @@ pub struct Status {
     /// How much is done, from 0 to 1.
     pub progress: Option<f64>,
 
+    /// How many bytes of the file the printer has read, if it tells. It reads a little ahead of what it prints.
+    pub position: Option<u64>,
+
     /// How long it has printed.
     pub printed: Option<Duration>,
 
@@ -85,6 +88,16 @@ impl Status {
 
     #[cfg(any(feature = "moonraker", feature = "octoprint"))]
     pub(crate) fn only(state: State, message: Option<String>) -> Self {
-        Self { state, file: None, progress: None, printed: None, remaining: None, nozzle: None, bed: None, message }
+        Self {
+            state,
+            file: None,
+            progress: None,
+            position: None,
+            printed: None,
+            remaining: None,
+            nozzle: None,
+            bed: None,
+            message,
+        }
     }
 }

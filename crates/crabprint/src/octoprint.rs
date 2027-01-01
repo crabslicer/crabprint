@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use bytes::Bytes;
 use reqwest::multipart::Form;
 use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
@@ -81,6 +82,17 @@ impl OctoPrint {
         let path = path.ok_or_else(|| Error::Unexpected("it does not say where it put the file".into()))?;
 
         Ok(Uploaded::at(path))
+    }
+
+    pub async fn download(&self, file: &Uploaded, largest: usize) -> Result<Bytes> {
+        let folders = ["downloads", "files", "local"].into_iter().chain(file.path.split('/'));
+        let request = self.http.request(Method::GET, self.http.url_to(folders));
+
+        match http::fetch_file(request, largest, self.http.patience()).await {
+            // As everywhere here, also for a wrong key.
+            Err(Error::Refused { status: 403, .. }) => Err(Error::Key),
+            answer => answer,
+        }
     }
 
     pub async fn start(&self, file: &Uploaded) -> Result<()> {
@@ -171,6 +183,7 @@ fn read_status(job: &Value, printer: &Value) -> Status {
         state,
         file: text(&file["path"]).or_else(|| text(&file["name"])).filter(|_| print),
         progress: progress.filter(|_| print),
+        position: now["filepos"].as_u64().filter(|_| state.is_busy()),
         printed: seconds(&now["printTime"]).filter(|_| print),
         remaining: seconds(&now["printTimeLeft"]).filter(|_| state.is_busy()),
         nozzle: temperature(&printer["temperature"]["tool0"]),

@@ -485,6 +485,7 @@ impl Session {
                 .as_f64()
                 .filter(|_| state != State::Idle)
                 .map(|percent| (percent / 100.0).clamp(0.0, 1.0)),
+            position: None,
             printed: None,
             remaining: minutes.map(|minutes| Duration::from_secs(minutes.saturating_mul(60))),
             nozzle: temperature("nozzle_temper", "nozzle_target_temper"),

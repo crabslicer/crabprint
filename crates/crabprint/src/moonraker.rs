@@ -2,8 +2,9 @@
 
 use std::time::Duration;
 
+use bytes::Bytes;
 use reqwest::multipart::Form;
-use reqwest::{RequestBuilder, StatusCode};
+use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
 use crate::http::{self, Answer, Http, json_body, text};
@@ -54,7 +55,7 @@ impl Moonraker {
         let objects = json!({ "objects": {
             "webhooks": null,
             "print_stats": null,
-            "virtual_sdcard": ["progress"],
+            "virtual_sdcard": ["progress", "file_position"],
             "display_status": ["progress"],
             "extruder": ["temperature", "target"],
             "heater_bed": ["temperature", "target"],
@@ -92,6 +93,12 @@ impl Moonraker {
         let path = text(&read(answer)?["item"]["path"]).unwrap_or(name);
 
         Ok(Uploaded::at(path))
+    }
+
+    pub async fn download(&self, file: &Uploaded, largest: usize) -> Result<Bytes> {
+        let folders = ["server", "files", "gcodes"].into_iter().chain(file.path.split('/'));
+
+        http::fetch_file(self.http.request(Method::GET, self.http.url_to(folders)), largest, self.http.patience()).await
     }
 
     pub async fn start(&self, file: &Uploaded) -> Result<()> {
@@ -206,6 +213,7 @@ fn read_status(objects: &Value) -> Status {
         state,
         file: text(&stats["filename"]),
         progress,
+        position: objects["virtual_sdcard"]["file_position"].as_u64().filter(|_| state.is_busy()),
         printed,
         remaining,
         nozzle: temperature(&objects["extruder"]),

@@ -43,6 +43,8 @@ pub mod blocking;
 use std::fmt;
 use std::time::Duration;
 
+use bytes::Bytes;
+
 pub use error::{Error, Result};
 pub use status::{State, Status, Temperature};
 pub use upload::{Upload, Uploaded};
@@ -228,6 +230,7 @@ impl fmt::Debug for Connection {
 #[non_exhaustive]
 pub struct Abilities {
     pub upload: bool,
+    pub download: bool,
     pub start: bool,
     pub pause: bool,
     pub resume: bool,
@@ -319,8 +322,17 @@ impl Printer {
     }
 
     pub fn abilities(&self) -> Abilities {
-        // So far, all systems can do all of it.
-        Abilities { upload: true, start: true, pause: true, resume: true, cancel: true }
+        let download = match self.kind {
+            #[cfg(feature = "moonraker")]
+            Kind::Moonraker => true,
+            #[cfg(feature = "octoprint")]
+            Kind::OctoPrint => true,
+            #[allow(unreachable_patterns)]
+            _ => false,
+        };
+
+        // So far, all systems can do all of the rest.
+        Abilities { upload: true, download, start: true, pause: true, resume: true, cancel: true }
     }
 
     /// Asks the printer who it is, which also tests the address and the key.
@@ -335,6 +347,23 @@ impl Printer {
     /// Sends a file to the printer, and does not start it. A file there with the same name is replaced.
     pub async fn upload(&self, upload: Upload) -> Result<Uploaded> {
         ask!(self, printer => printer.upload(upload))
+    }
+
+    /// Gets a file that is on the printer, such as the one in [`Status::file`]. One with more bytes than `largest` gives
+    /// [`Error::TooLarge`]. So far this is only for Moonraker and OctoPrint: see [`Printer::abilities`].
+    pub async fn download(&self, file: &Uploaded, largest: usize) -> Result<Bytes> {
+        match &self.system {
+            #[cfg(feature = "moonraker")]
+            System::Moonraker(printer) => printer.download(file, largest).await,
+            #[cfg(feature = "octoprint")]
+            System::OctoPrint(printer) => printer.download(file, largest).await,
+            #[allow(unreachable_patterns)]
+            _ => {
+                let _ = (file, largest);
+
+                Err(Error::Setup("files can't be fetched from this kind of printer yet".into()))
+            }
+        }
     }
 
     /// Starts a file that is on the printer, unless it is busy.

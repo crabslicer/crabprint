@@ -13,7 +13,7 @@ use reqwest::header::CONTENT_LENGTH;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 #[cfg(any(feature = "moonraker", feature = "octoprint"))]
 use reqwest::multipart::{Form, Part};
-use reqwest::{Body, Client, RequestBuilder, StatusCode, Url, redirect};
+use reqwest::{Body, Client, RequestBuilder, Response, StatusCode, Url, redirect};
 use serde_json::Value;
 
 use crate::upload::{Pieces, STALLED};
@@ -77,7 +77,6 @@ impl Http {
     }
 
     /// An address from the path's parts, which may hold any character.
-    #[cfg(any(feature = "octoprint", feature = "prusalink"))]
     pub fn url_to<'a>(&self, parts: impl Iterator<Item = &'a str>) -> Url {
         let mut url = self.base.clone();
         url.path_segments_mut().expect("an http address has a path").pop_if_empty().extend(parts);
@@ -85,12 +84,10 @@ impl Http {
         url
     }
 
-    #[cfg(any(feature = "octoprint", feature = "prusalink"))]
     pub fn request(&self, method: reqwest::Method, url: Url) -> RequestBuilder {
         self.client.request(method, url)
     }
 
-    #[cfg(any(feature = "moonraker", feature = "prusalink"))]
     pub fn patience(&self) -> Duration {
         self.patience
     }
@@ -167,7 +164,46 @@ pub fn text(value: &Value) -> Option<String> {
 }
 
 pub async fn send(request: RequestBuilder) -> Result<Answer> {
-    let response = request.send().await.map_err(lost)?;
+    read(request.send().await.map_err(lost)?).await
+}
+
+/// Gets a file, for as long as it moves forward.
+#[cfg(any(feature = "moonraker", feature = "octoprint"))]
+pub async fn fetch_file(request: RequestBuilder, largest: usize, patience: Duration) -> Result<Bytes> {
+    let late = |_| Error::NoAnswer("the download stopped moving".into());
+    let response = tokio::time::timeout(patience, request.send()).await.map_err(late)?.map_err(lost)?;
+
+    if !response.status().is_success() {
+        let answer = tokio::time::timeout(patience, read(response)).await.map_err(late)??;
+
+        return match answer.status {
+            StatusCode::NOT_FOUND => Err(Error::Missing),
+            _ => answer.check().map(|answer| answer.body),
+        };
+    }
+
+    // It may not tell its size, or tell another one.
+    if response.content_length().is_some_and(|size| size > largest as u64) {
+        return Err(Error::TooLarge);
+    }
+
+    let mut file = Vec::new();
+    let mut pieces = response.bytes_stream();
+
+    while let Some(piece) = tokio::time::timeout(patience, pieces.next()).await.map_err(late)? {
+        let piece = piece.map_err(lost)?;
+
+        if file.len() + piece.len() > largest {
+            return Err(Error::TooLarge);
+        }
+
+        file.extend_from_slice(&piece);
+    }
+
+    Ok(file.into())
+}
+
+async fn read(response: Response) -> Result<Answer> {
     let status = response.status();
 
     #[cfg(feature = "prusalink")]

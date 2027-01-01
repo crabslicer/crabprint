@@ -94,6 +94,8 @@ and the features are `blocking,bambu`.
 - **Nothing is saved.** The address and the key come from you, and are not written to files or logs. The key is not sent
   on to another address. Use `https://` if others share the network, for over `http://` it can be read.
 - **Large files need little memory.** They are read while they are sent.
+- **A print can be fetched back.** With Moonraker and OctoPrint, `download` gets its file, and `position` in the status
+  tells how many bytes of it the printer has read.
 
 The printer has to be within reach: a server in the cloud needs a VPN, or a program near the printer.
 

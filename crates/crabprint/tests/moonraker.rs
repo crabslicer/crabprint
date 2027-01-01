@@ -107,7 +107,7 @@ async fn query(Shared(shelf): Shared<Shelf>, headers: HeaderMap, body: Bytes) ->
                 "state": fake.state, "filename": if fake.state == "standby" { "" } else { "part.gcode" },
                 "print_duration": fake.printed, "message": "",
             },
-            "virtual_sdcard": { "progress": 0.25 },
+            "virtual_sdcard": { "progress": 0.25, "file_position": 2500 },
             "extruder": { "temperature": 209.8, "target": 210.0 },
             "heater_bed": { "temperature": 60.1, "target": 60.0 },
         }}),
@@ -158,6 +158,19 @@ async fn upload(Shared(shelf): Shared<Shelf>, headers: HeaderMap, mut form: Mult
     let item = json!({ "item": { "path": name, "root": "gcodes" }, "print_started": false });
 
     (StatusCode::CREATED, yes(&fake, item)).into_response()
+}
+
+async fn download(Shared(shelf): Shared<Shelf>, Path(path): Path<String>, headers: HeaderMap) -> Response {
+    let fake = shelf.lock().unwrap();
+
+    if let Some(answer) = guard(&fake, &headers, false) {
+        return answer;
+    }
+
+    match fake.files.iter().find(|(name, _)| *name == path) {
+        Some((_, content)) => content.clone().into_response(),
+        None => no(404, "File does not exist"),
+    }
 }
 
 async fn command(
@@ -213,6 +226,7 @@ async fn start(fake: Fake) -> (Shelf, String) {
         .route("/printer/info", get(printer_info))
         .route("/printer/objects/query", post(query))
         .route("/server/files/upload", post(upload))
+        .route("/server/files/gcodes/{*path}", get(download))
         .route("/printer/print/{command}", post(command))
         .layer(DefaultBodyLimit::disable())
         .with_state(shelf.clone());
@@ -298,6 +312,21 @@ async fn sends_a_large_file_and_tells_how_far_it_is() {
 
     assert!(told.len() > 10 && told.is_sorted());
     assert_eq!(told.last(), Some(&(5_000_000, 5_000_000)));
+}
+
+#[tokio::test]
+async fn gets_a_file_back() {
+    let (shelf, address) = start(Fake { key: Some("s3cret"), ..fake() }).await;
+    let content: Vec<u8> = (0..3_000_000).map(|n| n as u8).collect();
+    let odd = "folder/ünï a&b #2 50%.gcode";
+    shelf.lock().unwrap().files.push((odd.into(), content.clone()));
+    let with_key = Printer::new(Connection::moonraker(&address).key("s3cret")).unwrap();
+
+    assert!(with_key.abilities().download);
+    assert_eq!(with_key.download(&Uploaded::at(odd), content.len()).await.unwrap(), content);
+    assert!(matches!(with_key.download(&Uploaded::at(odd), content.len() - 1).await, Err(Error::TooLarge)));
+    assert!(matches!(with_key.download(&Uploaded::at("gone.gcode"), 9).await, Err(Error::Missing)));
+    assert!(matches!(printer(&address).download(&Uploaded::at(odd), 9).await, Err(Error::Key)));
 }
 
 #[tokio::test]
@@ -403,7 +432,7 @@ async fn status() {
     let status = printer.status().await.unwrap();
 
     assert_eq!((status.state, status.file.as_deref()), (State::Printing, Some("part.gcode")));
-    assert_eq!(status.progress, Some(0.25));
+    assert_eq!((status.progress, status.position), (Some(0.25), Some(2500)));
     assert_eq!(status.printed, Some(Duration::from_secs(600)));
     assert_eq!(status.remaining, Some(Duration::from_secs(1800)));
     assert_eq!(status.nozzle.unwrap().target, 210.0);
@@ -429,6 +458,7 @@ async fn status() {
 
         assert_eq!(status.state, expected);
         assert_eq!(status.remaining.is_some(), state == "paused");
+        assert_eq!(status.position.is_some(), state == "paused");
     }
 
     for (klipper, expected) in

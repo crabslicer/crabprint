@@ -146,6 +146,17 @@ async fn upload(Shared(shelf): Shared<Shelf>, headers: HeaderMap, mut form: Mult
     (StatusCode::CREATED, answer.to_string()).into_response()
 }
 
+async fn download(Shared(shelf): Shared<Shelf>, Path(path): Path<String>, headers: HeaderMap) -> Response {
+    if stranger(&headers) {
+        return no(StatusCode::FORBIDDEN);
+    }
+
+    match shelf.lock().unwrap().files.iter().find(|(name, _)| *name == path) {
+        Some((_, content)) => content.clone().into_response(),
+        None => no(StatusCode::NOT_FOUND),
+    }
+}
+
 async fn command(shelf: Shelf, to: String, headers: HeaderMap, body: Bytes) -> Response {
     if stranger(&headers) {
         return no(StatusCode::FORBIDDEN);
@@ -178,6 +189,7 @@ async fn start(fake: Fake) -> (Shelf, String) {
         .route("/api/job", get(job).post(to_job))
         .route("/api/files/local", post(upload))
         .route("/api/files/local/{*path}", post(to_file))
+        .route("/downloads/files/local/{*path}", get(download))
         .with_state(shelf.clone());
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -243,6 +255,19 @@ async fn sends_and_starts_under_the_name_it_was_given() {
 
         assert_eq!(fake.commands, [("my_part_é.gcode".to_owned(), select)]);
     }
+}
+
+#[tokio::test]
+async fn gets_a_file_back() {
+    let (shelf, address) = start(fake()).await;
+    let file = Uploaded::at("folder/a b.gcode");
+    shelf.lock().unwrap().files.push((file.path().into(), b"G28\n".to_vec()));
+    let stranger = Printer::new(Connection::octoprint(&address).key("wrong")).unwrap();
+
+    assert_eq!(printer(&address).download(&file, 4).await.unwrap(), "G28\n");
+    assert!(matches!(printer(&address).download(&file, 3).await, Err(Error::TooLarge)));
+    assert!(matches!(printer(&address).download(&Uploaded::at("gone.gcode"), 4).await, Err(Error::Missing)));
+    assert!(matches!(stranger.download(&file, 4).await, Err(Error::Key)));
 }
 
 #[tokio::test]
@@ -341,6 +366,7 @@ async fn status() {
 
         if expected.is_busy() {
             assert_eq!((status.file.as_deref(), status.progress), (Some("folder/part.gcode"), Some(0.25)));
+            assert_eq!(status.position, Some(250));
             assert_eq!(status.printed, Some(Duration::from_secs(276)));
         }
 
