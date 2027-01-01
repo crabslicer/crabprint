@@ -1,0 +1,47 @@
+name: Virtual printer
+
+# Takes longer than the other tests, so only when it can matter.
+on:
+  push:
+    branches: [main]
+    paths:
+      - crates/crabprint/src/http.rs
+      - crates/crabprint/src/moonraker.rs
+      - crates/crabprint/tests/virtual_moonraker.rs
+      - .github/workflows/virtual.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: virtual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  moonraker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start Klipper and Moonraker, with a key
+        run: |
+          docker run -d --name klipper --cap-add SYS_NICE --ulimit memlock=-1 --tmpfs /tmp:noexec \
+            -p 127.0.0.1:7125:7125 ghcr.io/mainsail-crew/virtual-klipper-printer@sha256:4642bb5bdc5c8821ad4c350a38f99d03470b115fbede2cae3e1a39f970e4f419
+          until curl -sf http://127.0.0.1:7125/server/info | grep -q '"ready"'; do sleep 1; done
+          docker exec klipper sh -c "sed -i 's#^    0.0.0.0/0#    127.0.0.1#' ~/printer_data/config/moonraker.conf"
+          docker exec klipper sudo supervisorctl -c /etc/supervisor/supervisord.conf restart moonraker
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test
+        run: |
+          key() { docker exec klipper curl -sf http://127.0.0.1:7125/access/api_key | jq -r .result; }
+          until CRABPRINT_KEY=$(key) && [ -n "$CRABPRINT_KEY" ]; do sleep 1; done
+          export CRABPRINT_KEY CRABPRINT_MOONRAKER=127.0.0.1:7125
+          cargo test --locked --test virtual_moonraker -- --ignored
+      - if: failure()
+        run: docker exec klipper sh -c 'tail -n 60 ~/printer_data/logs/klippy.log ~/printer_data/logs/moonraker.log'

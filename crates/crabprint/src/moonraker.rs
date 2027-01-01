@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use reqwest::RequestBuilder;
 use reqwest::multipart::Form;
+use reqwest::{RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
 use crate::http::{self, Answer, Http, json_body, text};
@@ -34,7 +34,10 @@ impl Moonraker {
             false => None,
         };
 
-        Ok(Info { kind: Kind::Moonraker, name, version: text(&server["moonraker_version"]), ready })
+        // It says this when it can't find out.
+        let version = text(&server["moonraker_version"]).filter(|version| version != "?");
+
+        Ok(Info { kind: Kind::Moonraker, name, version, ready })
     }
 
     /// The state of Klipper, and all of what Moonraker says about itself.
@@ -80,6 +83,11 @@ impl Moonraker {
         let form = Form::new().text("root", "gcodes");
         let answer = http::send_file(self.http.post("server/files/upload"), form, "file", upload).await?;
 
+        // The file is in use.
+        if answer.status == StatusCode::FORBIDDEN && self.status().await?.state.is_busy() {
+            return Err(Error::Busy);
+        }
+
         // The printer may have given it another name.
         let path = text(&read(answer)?["item"]["path"]).unwrap_or(name);
 
@@ -91,7 +99,12 @@ impl Moonraker {
 
         let request = json_body(self.command_request("start"), &json!({ "filename": file.path }));
 
-        ask(request).await.map(drop)
+        match ask(request).await {
+            Err(Error::Refused { status: 400, message }) if message.contains("Unable to open file") => {
+                Err(Error::Missing)
+            }
+            answer => answer.map(drop),
+        }
     }
 
     pub async fn pause(&self) -> Result<()> {
@@ -99,6 +112,10 @@ impl Moonraker {
     }
 
     pub async fn resume(&self) -> Result<()> {
+        if self.status().await?.state == State::Printing {
+            return Err(Error::NotReady("it is not paused".into()));
+        }
+
         self.command("resume").await
     }
 
@@ -106,7 +123,17 @@ impl Moonraker {
         self.command("cancel").await
     }
 
+    /// Klipper says yes to these at any time, also when it does nothing.
     async fn command(&self, command: &str) -> Result<()> {
+        let status = self.status().await?;
+
+        if !status.state.is_busy() {
+            // It may have stopped for a reason.
+            status.check_can_start()?;
+
+            return Err(Error::NotReady("nothing is printing".into()));
+        }
+
         ask(self.command_request(command)).await.map(drop)
     }
 
@@ -163,7 +190,8 @@ fn read_status(objects: &Value) -> Status {
         _ => stats["print_duration"].as_f64().and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()),
     };
 
-    let remaining = match (progress, printed) {
+    // While it heats and homes, the place in the file moves on, and the time that counts does not.
+    let remaining = match (progress, printed.filter(|printed| !printed.is_zero())) {
         (Some(progress), Some(printed)) if state.is_busy() && progress >= ENOUGH_TO_GUESS => {
             Duration::try_from_secs_f64(printed.as_secs_f64() * (1.0 - progress) / progress).ok()
         }

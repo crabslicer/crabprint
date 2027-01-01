@@ -1,4 +1,5 @@
-//! Against a stand-in for Moonraker, which answers as its documentation says.
+//! Against a stand-in for Moonraker, which answers as its documentation says, and as the real one did
+//! in virtual_moonraker.rs.
 
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
@@ -17,10 +18,14 @@ use tokio::net::TcpListener;
 struct Fake {
     key: Option<&'static str>,
     klipper: &'static str,
+    version: &'static str,
     state: &'static str,
 
     /// Answers without the "result" around them, as the documentation shows them.
     bare: bool,
+
+    /// In seconds, and without the time before the first filament.
+    printed: f64,
     rename: Option<&'static str>,
     slow_start: bool,
     files: Vec<(String, Vec<u8>)>,
@@ -34,8 +39,10 @@ fn fake() -> Fake {
     Fake {
         key: None,
         klipper: "ready",
+        version: "v0.9.3",
         state: "standby",
         bare: false,
+        printed: 600.0,
         rename: None,
         slow_start: false,
         files: vec![],
@@ -45,9 +52,14 @@ fn fake() -> Fake {
 }
 
 fn no(status: u16, message: &str) -> Response {
-    let body = json!({ "error": { "code": status, "message": message, "traceback": "..." } });
+    let status = StatusCode::from_u16(status).unwrap();
+    let traceback =
+        format!("Traceback\n\n  File \"x.py\", line 1\n\nmoonraker.utils.exceptions.ServerError: {message}\n");
+    let body = json!({
+        "error": { "code": status.as_u16(), "message": status.canonical_reason(), "traceback": traceback },
+    });
 
-    (StatusCode::from_u16(status).unwrap(), body.to_string()).into_response()
+    (status, body.to_string()).into_response()
 }
 
 fn yes(fake: &Fake, result: Value) -> Response {
@@ -67,7 +79,7 @@ async fn server_info(Shared(shelf): Shared<Shelf>, headers: HeaderMap) -> Respon
     let fake = shelf.lock().unwrap();
 
     guard(&fake, &headers, false)
-        .unwrap_or_else(|| yes(&fake, json!({ "klippy_state": fake.klipper, "moonraker_version": "v0.9.3" })))
+        .unwrap_or_else(|| yes(&fake, json!({ "klippy_state": fake.klipper, "moonraker_version": fake.version })))
 }
 
 async fn printer_info(Shared(shelf): Shared<Shelf>, headers: HeaderMap) -> Response {
@@ -93,7 +105,7 @@ async fn query(Shared(shelf): Shared<Shelf>, headers: HeaderMap, body: Bytes) ->
             "webhooks": { "state": fake.klipper, "state_message": "MCU 'mcu' shutdown" },
             "print_stats": {
                 "state": fake.state, "filename": if fake.state == "standby" { "" } else { "part.gcode" },
-                "print_duration": 600.0, "message": "",
+                "print_duration": fake.printed, "message": "",
             },
             "virtual_sdcard": { "progress": 0.25 },
             "extruder": { "temperature": 209.8, "target": 210.0 },
@@ -131,6 +143,15 @@ async fn upload(Shared(shelf): Shared<Shelf>, headers: HeaderMap, mut form: Mult
     let mut fake = shelf.lock().unwrap();
     let (name, content) = file.unwrap();
     let name = fake.rename.map_or(name, str::to_owned);
+
+    if name == "part.gcode" && ["printing", "paused"].contains(&fake.state) {
+        return no(403, "File is loaded, upload not permitted");
+    }
+
+    if name == "forbidden.gcode" {
+        return no(403, "Not in this folder");
+    }
+
     fake.files.push((name.clone(), content));
     fake.root = root;
 
@@ -154,6 +175,14 @@ async fn command(
 
         let file =
             serde_json::from_slice::<Value>(&body).ok().and_then(|body| Some(body["filename"].as_str()?.to_owned()));
+
+        if file.as_deref() == Some("gone.gcode") {
+            return no(400, "Unable to open file");
+        }
+
+        if file.as_deref() == Some("odd.gcode") {
+            return no(400, "Something else");
+        }
 
         fake.commands.push([Some(command), file].into_iter().flatten().collect::<Vec<_>>().join(" "));
 
@@ -208,6 +237,10 @@ async fn says_who_it_is() {
     let info = printer(&address).info().await.unwrap();
 
     assert_eq!((info.name, info.ready), (None, false));
+
+    let (_, address) = start(Fake { version: "?", ..fake() }).await;
+
+    assert_eq!(printer(&address).info().await.unwrap().version, None);
 }
 
 #[tokio::test]
@@ -318,10 +351,49 @@ async fn pauses_resumes_and_cancels() {
     let (shelf, address) = start(Fake { state: "printing", ..fake() }).await;
     let printer = printer(&address);
     printer.pause().await.unwrap();
+
+    assert!(matches!(printer.resume().await, Err(Error::NotReady(_))), "it still prints");
+
+    shelf.lock().unwrap().state = "paused";
     printer.resume().await.unwrap();
     printer.cancel().await.unwrap();
 
     assert_eq!(shelf.lock().unwrap().commands, ["pause", "resume", "cancel"]);
+}
+
+#[tokio::test]
+async fn controls_nothing_when_nothing_prints() {
+    for (klipper, state, why) in [("ready", "complete", "nothing is printing"), ("shutdown", "paused", "MCU")] {
+        let (shelf, address) = start(Fake { klipper, state, ..fake() }).await;
+        let printer = printer(&address);
+
+        for answer in [printer.pause().await, printer.resume().await, printer.cancel().await] {
+            assert!(matches!(&answer, Err(Error::NotReady(words)) if words.contains(why)), "{answer:?}");
+        }
+
+        assert!(shelf.lock().unwrap().commands.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn tells_why_not() {
+    let (shelf, address) = start(fake()).await;
+    let printer = printer(&address);
+
+    assert!(matches!(printer.start(&Uploaded::at("gone.gcode")).await, Err(Error::Missing)));
+
+    let odd = printer.start(&Uploaded::at("odd.gcode")).await;
+
+    assert!(matches!(&odd, Err(Error::Refused { status: 400, message }) if message == "Something else"), "{odd:?}");
+
+    let forbidden = printer.upload(Upload::bytes("forbidden.gcode", "G28")).await;
+
+    assert!(matches!(forbidden, Err(Error::Refused { status: 403, message }) if message == "Not in this folder"));
+
+    shelf.lock().unwrap().state = "printing";
+
+    assert!(matches!(printer.upload(Upload::bytes("part.gcode", "G28")).await, Err(Error::Busy)));
+    assert!(printer.upload(Upload::bytes("other.gcode", "G28")).await.is_ok());
 }
 
 #[tokio::test]
@@ -336,6 +408,12 @@ async fn status() {
     assert_eq!(status.remaining, Some(Duration::from_secs(1800)));
     assert_eq!(status.nozzle.unwrap().target, 210.0);
     assert_eq!(status.bed.unwrap().now, 60.1);
+
+    shelf.lock().unwrap().printed = 0.0;
+
+    assert_eq!(printer.status().await.unwrap().remaining, None, "it still heats, and is not nearly done");
+
+    shelf.lock().unwrap().printed = 600.0;
 
     for (state, expected) in [
         ("standby", State::Idle),

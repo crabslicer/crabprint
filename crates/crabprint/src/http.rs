@@ -143,6 +143,14 @@ impl Answer {
             return (!plain.is_empty() && plain.len() < 300 && !plain.starts_with('<')).then(|| plain.to_owned());
         };
 
+        // Moonraker's message can be the status alone, such as "Bad Request". What happened is at the end of its traceback.
+        if body["error"]["message"].as_str() == self.status.canonical_reason()
+            && let Some(traceback) = body["error"]["traceback"].as_str()
+            && let Some((_, why)) = traceback.rsplit_once("ServerError: ")
+        {
+            return Some(why.trim().to_owned());
+        }
+
         let places = [&body["error"]["message"], &body["error"], &body["message"], &body["text"], &body["title"]];
 
         places.into_iter().find_map(text)

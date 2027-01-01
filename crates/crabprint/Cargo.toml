@@ -40,6 +40,10 @@ name = "bambu"
 required-features = ["bambu"]
 
 [[test]]
+name = "virtual_moonraker"
+required-features = ["moonraker"]
+
+[[test]]
 name = "virtual_octoprint"
 required-features = ["octoprint"]
 
