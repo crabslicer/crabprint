@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use crate::{Error, Result};
+
 /// What a printer is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -45,7 +47,7 @@ pub struct Status {
     pub progress: Option<f64>,
     /// How long it has printed.
     pub printed: Option<Duration>,
-    /// A guess at what is left, from the time so far. Early in a print there is none.
+    /// A guess at what is left. Early in a print there may be none.
     pub remaining: Option<Duration>,
     pub nozzle: Option<Temperature>,
     pub bed: Option<Temperature>,
@@ -54,6 +56,15 @@ pub struct Status {
 }
 
 impl Status {
+    pub(crate) fn check_can_start(self) -> Result<()> {
+        match self.state {
+            state if state.is_busy() => Err(Error::Busy),
+            State::Starting => Err(Error::NotReady("it is starting".into())),
+            State::NeedsAttention => Err(Error::NotReady(self.message.unwrap_or_else(|| "it needs attention".into()))),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn only(state: State, message: Option<String>) -> Self {
         Self { state, file: None, progress: None, printed: None, remaining: None, nozzle: None, bed: None, message }
     }

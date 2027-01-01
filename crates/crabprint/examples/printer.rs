@@ -1,7 +1,7 @@
-//! Tries CrabPrint on a printer with Moonraker. An API key goes in CRABPRINT_KEY.
+//! Tries CrabPrint on a printer. An API key goes in CRABPRINT_KEY.
 //!
-//!     cargo run --features blocking --example printer -- 192.168.1.50 info
-//!     cargo run --features blocking --example printer -- 192.168.1.50 upload part.gcode
+//!     cargo run --features blocking --example printer -- moonraker 192.168.1.50 info
+//!     cargo run --features blocking --example printer -- moonraker 192.168.1.50 upload part.gcode
 //!
 //! `print` also starts the file, so look at the bed first.
 
@@ -12,13 +12,18 @@ use std::time::Duration;
 use crabprint::blocking::Printer;
 use crabprint::{Connection, Upload};
 
-const USAGE: &str = "printer ADDRESS info | status | watch | upload FILE | print FILE | pause | resume | cancel";
+const USAGE: &str =
+    "printer moonraker|octoprint ADDRESS info | status | watch | upload FILE | print FILE | pause | resume | cancel";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let [address, command @ ..] = args.as_slice() else { return Err(USAGE.into()) };
-    let mut connection = Connection::moonraker(*address);
+    let [system, address, command @ ..] = args.as_slice() else { return Err(USAGE.into()) };
+    let mut connection = match *system {
+        "moonraker" => Connection::moonraker(*address),
+        "octoprint" => Connection::octoprint(*address),
+        _ => return Err(USAGE.into()),
+    };
     if let Ok(key) = std::env::var("CRABPRINT_KEY") {
         connection = connection.key(key);
     }

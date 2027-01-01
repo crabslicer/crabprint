@@ -11,9 +11,9 @@ pub enum Error {
     Unreachable(String),
     /// The connection was lost or the answer took too long. What was asked for may still have happened.
     NoAnswer(String),
-    /// The printer wants an API key, or another one.
+    /// The printer wants an API key, or another one: also when the key may not do this.
     Key,
-    /// The printer is already printing.
+    /// The printer is already printing, or is printing the file that would be replaced.
     Busy,
     /// The printer can't print now, with its own words for why.
     NotReady(String),

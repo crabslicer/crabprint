@@ -10,7 +10,7 @@ CrabPrint is a library for apps and servers that use 3D printers on their own ne
 it takes a finished file, gives it to the printer, and tells how the print is going.
 
 > [!IMPORTANT]
-> CrabPrint is new. It is tested against a stand-in for Moonraker, and not yet with a real printer. Nothing is published
+> CrabPrint is new. It is tested against stand-ins for Moonraker and OctoPrint, and not yet with a real printer. Nothing is published
 > to crates.io yet.
 
 ## Use it
@@ -34,15 +34,17 @@ loop {
 }
 ```
 
+A printer with OctoPrint differs only in `Connection::octoprint`, and always wants a key.
+
 It is async, on Tokio. With the feature `blocking`, `crabprint::blocking` has the same calls for programs without async.
 
 To try it on a printer:
 
 ```bash
-cargo run --features blocking --example printer -- 192.168.1.50 info
+cargo run --features blocking --example printer -- moonraker 192.168.1.50 info
 ```
 
-It also does `status`, `watch`, `upload FILE`, `print FILE`, `pause`, `resume` and `cancel`. An API key goes in the
+It takes `octoprint` too, and also does `status`, `watch`, `upload FILE`, `print FILE`, `pause`, `resume` and `cancel`. An API key goes in the
 environment variable `CRABPRINT_KEY`.
 
 ## What to expect
@@ -61,9 +63,12 @@ The printer has to be within reach: a server in the cloud needs a VPN, or a prog
 ## Printers
 
 - [x] Klipper, through [Moonraker](https://moonraker.readthedocs.io)
-- [ ] OctoPrint
+- [x] [OctoPrint](https://octoprint.org)
 - [ ] PrusaLink
 - [ ] Bambu Lab, on the local network
+
+Each has a Cargo feature, `moonraker` and `octoprint`, and both are on by default. Turn the default off to take only
+what you need.
 
 Each is written from public documentation of how the printer is spoken to. Please don't bring in code from OrcaSlicer or
 other slicers: their license is another one.

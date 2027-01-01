@@ -11,6 +11,7 @@ use futures_util::{StreamExt, stream};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Client, RequestBuilder, StatusCode, Url, redirect};
+use serde_json::Value;
 use tokio::io::AsyncReadExt;
 
 use crate::upload::{Content, Progress};
@@ -26,7 +27,7 @@ const STALLED: Duration = Duration::from_secs(120);
 pub struct Http {
     client: Client,
     base: Url,
-    pub patience: Duration,
+    patience: Duration,
 }
 
 pub struct Answer {
@@ -67,9 +68,57 @@ impl Http {
         self.client.post(self.url(path))
     }
 
+    /// The path in its parts, which may hold any character.
+    #[cfg(feature = "octoprint")]
+    pub fn post_to<'a>(&self, parts: impl Iterator<Item = &'a str>) -> RequestBuilder {
+        let mut url = self.base.clone();
+        url.path_segments_mut().expect("an http address has a path").pop_if_empty().extend(parts);
+        self.client.post(url)
+    }
+
+    #[cfg(feature = "moonraker")]
+    pub fn patience(&self) -> Duration {
+        self.patience
+    }
+
+    /// A printer may first finish a move.
+    pub fn patience_to_act(&self) -> Duration {
+        self.patience.max(Duration::from_secs(60))
+    }
+
     fn url(&self, path: &str) -> Url {
         self.base.join(path).expect("the paths here are fixed")
     }
+}
+
+impl Answer {
+    /// What was asked for, or why not.
+    pub fn json(self) -> Result<Value> {
+        let body = serde_json::from_slice::<Value>(&self.body);
+        if self.status == StatusCode::UNAUTHORIZED {
+            return Err(Error::Key);
+        }
+        if self.status.is_redirection() {
+            return Err(Error::Unexpected("it sends us to another address, which may start with https://".into()));
+        }
+        if !self.status.is_success() {
+            let message = body.ok().and_then(|body| {
+                let error = &body["error"];
+                text(&error["message"]).or_else(|| text(error)).or_else(|| text(&body["message"]))
+            });
+            let message = message.unwrap_or_else(|| self.status.canonical_reason().unwrap_or("no reason given").into());
+            return Err(Error::Refused { status: self.status.as_u16(), message });
+        }
+        body.map_err(|_| Error::Unexpected("the answer is not JSON".into()))
+    }
+}
+
+pub fn json_body(request: RequestBuilder, body: &Value) -> RequestBuilder {
+    request.header("content-type", "application/json").body(body.to_string())
+}
+
+pub fn text(value: &Value) -> Option<String> {
+    value.as_str().filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
 pub async fn send(request: RequestBuilder) -> Result<Answer> {

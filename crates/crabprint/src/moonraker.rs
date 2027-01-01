@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
+use reqwest::RequestBuilder;
 use reqwest::multipart::Form;
-use reqwest::{RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
-use crate::http::{self, Answer, Http};
+use crate::http::{self, Answer, Http, json_body, text};
 use crate::{Connection, Error, Info, Kind, Result, State, Status, Temperature, Upload, Uploaded};
 
 /// Below this much, the time so far says too little about the time left.
@@ -52,7 +52,7 @@ impl Moonraker {
             "extruder": ["temperature", "target"],
             "heater_bed": ["temperature", "target"],
         }});
-        let request = self.http.post("printer/objects/query").timeout(self.http.patience);
+        let request = self.http.post("printer/objects/query").timeout(self.http.patience());
         match ask(json_body(request, &objects)).await {
             Ok(answer) if answer["status"].is_object() => Ok(read_status(&answer["status"])),
             Ok(_) => Err(Error::Unexpected("the answer has no status".into())),
@@ -78,31 +78,30 @@ impl Moonraker {
     }
 
     pub async fn start(&self, file: &Uploaded) -> Result<()> {
-        let status = self.status().await?;
-        match status.state {
-            state if state.is_busy() => return Err(Error::Busy),
-            State::Starting => return Err(Error::NotReady("it is starting".into())),
-            State::NeedsAttention => {
-                return Err(Error::NotReady(status.message.unwrap_or_else(|| "it needs attention".into())));
-            }
-            _ => {}
-        }
+        self.status().await?.check_can_start()?;
         let request = json_body(self.command_request("start"), &json!({ "filename": file.path }));
         ask(request).await.map(drop)
     }
 
-    pub async fn command(&self, command: &str) -> Result<()> {
+    pub async fn pause(&self) -> Result<()> {
+        self.command("pause").await
+    }
+
+    pub async fn resume(&self) -> Result<()> {
+        self.command("resume").await
+    }
+
+    pub async fn cancel(&self) -> Result<()> {
+        self.command("cancel").await
+    }
+
+    async fn command(&self, command: &str) -> Result<()> {
         ask(self.command_request(command)).await.map(drop)
     }
 
     fn command_request(&self, command: &str) -> RequestBuilder {
-        let patience = self.http.patience.max(Duration::from_secs(60));
-        self.http.post(&format!("printer/print/{command}")).timeout(patience)
+        self.http.post(&format!("printer/print/{command}")).timeout(self.http.patience_to_act())
     }
-}
-
-fn json_body(request: RequestBuilder, body: &Value) -> RequestBuilder {
-    request.header("content-type", "application/json").body(body.to_string())
 }
 
 async fn ask(request: RequestBuilder) -> Result<Value> {
@@ -110,19 +109,7 @@ async fn ask(request: RequestBuilder) -> Result<Value> {
 }
 
 fn read(answer: Answer) -> Result<Value> {
-    let body = serde_json::from_slice::<Value>(&answer.body);
-    if answer.status == StatusCode::UNAUTHORIZED {
-        return Err(Error::Key);
-    }
-    if answer.status.is_redirection() {
-        return Err(Error::Unexpected("it sends us to another address".into()));
-    }
-    if !answer.status.is_success() {
-        let message = body.ok().and_then(|body| text(&body["error"]["message"]).or_else(|| text(&body["message"])));
-        let message = message.unwrap_or_else(|| answer.status.canonical_reason().unwrap_or("no reason given").into());
-        return Err(Error::Refused { status: answer.status.as_u16(), message });
-    }
-    let mut body = body.map_err(|_| Error::Unexpected("the answer is not JSON".into()))?;
+    let mut body = answer.json()?;
     // Answers come in a "result", though the documentation shows most of them without.
     Ok(match body.get_mut("result") {
         Some(result) => result.take(),
@@ -176,8 +163,4 @@ fn read_status(objects: &Value) -> Status {
         bed: temperature(&objects["heater_bed"]),
         message: text(&stats["message"]),
     }
-}
-
-fn text(value: &Value) -> Option<String> {
-    value.as_str().filter(|text| !text.is_empty()).map(str::to_owned)
 }
