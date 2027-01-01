@@ -20,6 +20,9 @@ pub enum Error {
     /// The printer is already printing, or is printing the file that would be replaced.
     Busy,
 
+    /// The file to start is not on the printer.
+    Missing,
+
     /// The printer can't print now, with its own words for why.
     NotReady(String),
 
@@ -41,6 +44,7 @@ impl fmt::Display for Error {
             Self::NoAnswer(why) => write!(f, "the printer did not answer, and may have done it anyway: {why}"),
             Self::Key => f.write_str("the printer wants an API key, or another one"),
             Self::Busy => f.write_str("the printer is already printing"),
+            Self::Missing => f.write_str("the file is not on the printer"),
             Self::NotReady(why) => write!(f, "the printer is not ready: {why}"),
             Self::Refused { status, message } => write!(f, "the printer said no ({status}): {message}"),
             Self::Unexpected(why) => write!(f, "this does not answer like the printer it should be: {why}"),

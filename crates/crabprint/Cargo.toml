@@ -25,6 +25,10 @@ required-features = ["moonraker"]
 name = "octoprint"
 required-features = ["octoprint"]
 
+[[test]]
+name = "virtual_octoprint"
+required-features = ["octoprint"]
+
 [dependencies]
 bytes = "1.12.2"
 futures-util = "0.3.34"

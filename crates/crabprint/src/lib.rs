@@ -230,6 +230,8 @@ impl Printer {
         }
     }
 
+    /// Goes on after a pause. Right after [`Printer::pause`] the printer may still be on its way there, which can give
+    /// [`Error::NotReady`]: wait until the status is [`State::Paused`].
     pub async fn resume(&self) -> Result<()> {
         match &self.system {
             #[cfg(feature = "moonraker")]

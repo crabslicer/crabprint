@@ -153,6 +153,10 @@ async fn command(shelf: Shelf, to: String, headers: HeaderMap, body: Bytes) -> R
 
     assert_eq!(headers["content-type"], "application/json");
 
+    if to == "gone.gcode" {
+        return no(StatusCode::NOT_FOUND);
+    }
+
     shelf.lock().unwrap().commands.push((to, serde_json::from_slice(&body).unwrap()));
 
     StatusCode::NO_CONTENT.into_response()
@@ -250,6 +254,13 @@ async fn starts_a_file_in_a_folder_with_an_odd_name() {
 }
 
 #[tokio::test]
+async fn tells_when_the_file_is_not_there() {
+    let (_, address) = start(fake()).await;
+
+    assert!(matches!(printer(&address).start(&Uploaded::at("gone.gcode")).await, Err(Error::Missing)));
+}
+
+#[tokio::test]
 async fn keeps_away_from_what_is_printing() {
     let flags: &[&str] = &["operational", "printing"];
 
@@ -289,6 +300,15 @@ async fn pauses_resumes_and_cancels() {
 }
 
 #[tokio::test]
+async fn does_not_resume_what_is_still_pausing() {
+    let flags: &[&str] = &["operational", "printing", "pausing"];
+    let (shelf, address) = start(Fake { flags: Some(flags), ..fake() }).await;
+
+    assert!(matches!(printer(&address).resume().await, Err(Error::NotReady(_))));
+    assert!(shelf.lock().unwrap().commands.is_empty());
+}
+
+#[tokio::test]
 async fn status() {
     let (shelf, address) = start(fake()).await;
     let printer = printer(&address);
@@ -299,7 +319,7 @@ async fn status() {
     let cases: [(&'static [&'static str], u32, State); 8] = [
         (&["operational", "printing"], 250, State::Printing),
         (&["operational", "printing", "cancelling"], 250, State::Printing),
-        (&["operational", "printing", "pausing"], 250, State::Paused),
+        (&["operational", "printing", "pausing"], 250, State::Printing),
         (&["operational", "paused"], 250, State::Paused),
         (&["operational", "ready"], 1000, State::Finished),
         (&["operational", "ready"], 0, State::Idle),

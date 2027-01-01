@@ -10,7 +10,9 @@ pub enum State {
 
     /// Its software is starting.
     Starting,
+    /// Also while it is on its way to a pause or to the end.
     Printing,
+
     Paused,
 
     /// The last print is done, and may still be on the bed.

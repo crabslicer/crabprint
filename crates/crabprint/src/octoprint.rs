@@ -89,7 +89,10 @@ impl OctoPrint {
         let folders = ["api", "files", "local"].into_iter().chain(file.path.split('/'));
         let request = self.http.post_to(folders).timeout(self.http.patience_to_act());
 
-        ask(json_body(request, &json!({ "command": "select", "print": true }))).await.map(drop)
+        match ask(json_body(request, &json!({ "command": "select", "print": true }))).await {
+            Err(Error::Refused { status: 404, .. }) => Err(Error::Missing),
+            answer => answer.map(drop),
+        }
     }
 
     pub async fn pause(&self) -> Result<()> {
@@ -98,6 +101,11 @@ impl OctoPrint {
     }
 
     pub async fn resume(&self) -> Result<()> {
+        // While it is still pausing, OctoPrint says yes to this and then stays paused.
+        if self.printer().await?.is_some_and(|printer| printer["state"]["flags"]["pausing"] == true) {
+            return Err(Error::NotReady("it is still pausing".into()));
+        }
+
         self.command(&json!({ "command": "pause", "action": "resume" })).await
     }
 
@@ -137,9 +145,9 @@ fn read_status(job: &Value, printer: &Value) -> Status {
 
     let state = if flag("error") || flag("closedOrError") {
         State::NeedsAttention
-    } else if flag("paused") || flag("pausing") {
+    } else if flag("paused") {
         State::Paused
-    } else if ["printing", "cancelling", "resuming", "finishing"].into_iter().any(flag) {
+    } else if ["printing", "pausing", "cancelling", "resuming", "finishing"].into_iter().any(flag) {
         State::Printing
     } else if flag("operational") {
         // After a print OctoPrint is as ready as before it, and only the progress stays. A canceled one leaves nothing.

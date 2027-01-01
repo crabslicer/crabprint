@@ -10,8 +10,8 @@ CrabPrint is a library for apps and servers that use 3D printers on their own ne
 it takes a finished file, gives it to the printer, and tells how the print is going.
 
 > [!IMPORTANT]
-> CrabPrint is new. It is tested against stand-ins for Moonraker and OctoPrint, and not yet with a real printer. Nothing is published
-> to crates.io yet.
+> CrabPrint is new. It is tested with OctoPrint 2.0.3 and its virtual printer, and against a stand-in for Moonraker,
+> but not yet with a real printer. Nothing is published to crates.io yet.
 
 ## Use it
 
@@ -76,6 +76,8 @@ other slicers: their license is another one.
 ## Development
 
 `cargo test --all-features` runs the tests, which need no printer.
+[virtual_octoprint.rs](crates/crabprint/tests/virtual_octoprint.rs) tests with the real OctoPrint and its virtual printer,
+and tells how to set that up.
 
 Give code vertical space. A blank line goes between the steps of a function: around `if`, `match`, loops and other
 statements of several lines, before the last expression, and between what a test sets up and what it asserts. Short lines
