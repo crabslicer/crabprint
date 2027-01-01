@@ -73,6 +73,15 @@ what you need.
 Each is written from public documentation of how the printer is spoken to. Please don't bring in code from OrcaSlicer or
 other slicers: their license is another one.
 
+## Development
+
+`cargo test --all-features` runs the tests, which need no printer.
+
+Give code vertical space. A blank line goes between the steps of a function: around `if`, `match`, loops and other
+statements of several lines, before the last expression, and between what a test sets up and what it asserts. Short lines
+that belong together stay together, and so do a comment and what it is about. Fields and variants with a comment of their
+own get a blank line before them.
+
 ## License
 
 [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you like. CrabPrint is a sibling of
